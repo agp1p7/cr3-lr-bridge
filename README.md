@@ -1,8 +1,20 @@
-# CR3 挑片橋接 (CR3Bridge) v3.1
+# CR3 挑片橋接 (CR3Bridge) v3.2
 
-專為 **Android 平板（小米平板 / HyperOS）** 打造的 Canon `.CR3`（同時支援 `.CR2` / `.JPG` / `.HIF`）超高速挑片、離線 AI 智慧分析、無損匯出 JPG 與 Adobe Lightroom Mobile 直傳工具。
+專為 **Android 平板（小米平板 / HyperOS）** 打造的全品牌相機 RAW 超高速挑片、離線 AI 智慧分析、無損匯出 JPG 與 Adobe Lightroom Mobile 直傳工具。
+
+## 支援格式（v3.2 全品牌 RAW）
+- **Canon**：`.CR3`、`.CR2`
+- **Sony**：`.ARW`
+- **Nikon**：`.NEF`、`.NRW`
+- **Fujifilm**：`.RAF`
+- **Leica / Ricoh / Adobe / 手機 RAW**：`.DNG`
+- **Olympus / OM System**：`.ORF`
+- **Panasonic**：`.RW2`
+- **標準影像**：`.JPG` / `.JPEG`、`.HIF` / `.HEIF` / `.HEIC`
 
 ## 主要功能
+
+- **O(1) 全品牌 RAW 內嵌預覽解析（v3.2）**：新增純 Java `TiffRawParser`（支援 TIFF/SubIFDs、`JpgFromRaw` 與 Fujifilm `.RAF` APP1 EXIF），不依賴系統相簿即可秒速瀏覽與無損抽出內嵌 JPG，並以正確 MIME type 零複製直送 Lightroom Mobile。
 
 - **極速管線優化（v3.1）**：
   - `Cr3Parser` 單次整塊讀取 `moov` 盒並在記憶體內解析，大幅減少 USB-C SAF 系統呼叫。

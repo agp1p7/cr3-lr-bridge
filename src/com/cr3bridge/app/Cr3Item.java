@@ -5,13 +5,14 @@ import android.net.Uri;
 import java.util.Locale;
 
 /**
- * Represents one camera image (Canon .CR3, .CR2, .JPG/.JPEG, .HIF/.HEIF)
+ * Represents one camera image (Canon .CR3/.CR2, Sony .ARW, Nikon .NEF/.NRW,
+ * Fujifilm .RAF, Adobe/Leica/Ricoh .DNG, Olympus .ORF, Panasonic .RW2, .JPG/.JPEG, .HIF/.HEIF)
  * found via Android Storage Access Framework (SAF).
  */
 public final class Cr3Item {
 
     public enum MediaKind {
-        CR3, CR2, JPG, HIF
+        CR3, CR2, ARW, NEF, RAF, DNG, ORF, RW2, JPG, HIF
     }
 
     public final Uri safUri;
@@ -48,7 +49,7 @@ public final class Cr3Item {
     }
 
     public boolean isRawKind() {
-        return mediaKind == MediaKind.CR3 || mediaKind == MediaKind.CR2;
+        return mediaKind != MediaKind.JPG && mediaKind != MediaKind.HIF;
     }
 
     public String getBaseNameLower() {
@@ -63,6 +64,12 @@ public final class Cr3Item {
         String lower = name.toLowerCase(Locale.US);
         if (lower.endsWith(".cr3")) return MediaKind.CR3;
         if (lower.endsWith(".cr2")) return MediaKind.CR2;
+        if (lower.endsWith(".arw")) return MediaKind.ARW;
+        if (lower.endsWith(".nef") || lower.endsWith(".nrw")) return MediaKind.NEF;
+        if (lower.endsWith(".raf")) return MediaKind.RAF;
+        if (lower.endsWith(".dng")) return MediaKind.DNG;
+        if (lower.endsWith(".orf")) return MediaKind.ORF;
+        if (lower.endsWith(".rw2")) return MediaKind.RW2;
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return MediaKind.JPG;
         if (lower.endsWith(".hif") || lower.endsWith(".heif") || lower.endsWith(".heic")) return MediaKind.HIF;
         return null;

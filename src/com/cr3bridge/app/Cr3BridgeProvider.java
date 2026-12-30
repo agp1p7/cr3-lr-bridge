@@ -91,6 +91,12 @@ public final class Cr3BridgeProvider extends ContentProvider {
         if (displayName == null) return MIME_CR3;
         String lower = displayName.toLowerCase(Locale.US);
         if (lower.endsWith(".cr2")) return "image/x-canon-cr2";
+        if (lower.endsWith(".arw")) return "image/x-sony-arw";
+        if (lower.endsWith(".nef") || lower.endsWith(".nrw")) return "image/x-nikon-nef";
+        if (lower.endsWith(".raf")) return "image/x-fuji-raf";
+        if (lower.endsWith(".dng")) return "image/x-adobe-dng";
+        if (lower.endsWith(".orf")) return "image/x-olympus-orf";
+        if (lower.endsWith(".rw2")) return "image/x-panasonic-rw2";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".hif") || lower.endsWith(".heif") || lower.endsWith(".heic")) return "image/heif";
         return MIME_CR3;

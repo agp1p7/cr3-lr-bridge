@@ -127,21 +127,28 @@ public final class JpgExporter {
         if (item.mediaKind == Cr3Item.MediaKind.JPG) {
             return copyAllBytes(resolver, item.safUri);
         }
-        if (item.mediaKind == Cr3Item.MediaKind.CR2 || item.mediaKind == Cr3Item.MediaKind.HIF) {
-            Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
-                    resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, true, 4096);
-            if (res == null || res.bitmap == null) {
-                throw new IOException("無法解碼影像：" + item.displayName);
-            }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        if (item.isRawKind()) {
             try {
-                res.bitmap.compress(Bitmap.CompressFormat.JPEG, 95, baos);
-            } finally {
-                res.bitmap.recycle();
+                return extractBestRawJpeg(context, resolver, item);
+            } catch (IOException e) {
+                if (item.mediaKind == Cr3Item.MediaKind.CR3) {
+                    throw e;
+                }
+                // Fallback for stripped RAWs (e.g. DNG without embedded JPEG)
             }
-            return baos.toByteArray();
         }
-        return extractBestCr3Jpeg(context, resolver, item);
+        Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
+                resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, true, 4096);
+        if (res == null || res.bitmap == null) {
+            throw new IOException("無法解碼影像：" + item.displayName);
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try {
+            res.bitmap.compress(Bitmap.CompressFormat.JPEG, 95, baos);
+        } finally {
+            res.bitmap.recycle();
+        }
+        return baos.toByteArray();
     }
 
     private static byte[] copyAllBytes(ContentResolver resolver, Uri uri) throws IOException {
@@ -157,10 +164,10 @@ public final class JpgExporter {
         }
     }
 
-    private static byte[] extractBestCr3Jpeg(
+    private static byte[] extractBestRawJpeg(
             Context context, ContentResolver resolver, Cr3Item item) throws IOException {
         byte[] data;
-        int cr3Orientation = 1;
+        int rawOrientation = 1;
         try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(item.safUri, "r")) {
             if (pfd == null) {
                 throw new IOException("無法開啟檔案：" + item.displayName);
@@ -170,11 +177,13 @@ public final class JpgExporter {
                 long size = item.fileSize > 0 ? item.fileSize : ch.size();
                 Cr3Parser.Cr3Metadata meta = item.metadata;
                 if (meta == null) {
-                    meta = Cr3Parser.parse(ch, size);
+                    meta = (item.mediaKind == Cr3Item.MediaKind.CR3)
+                            ? Cr3Parser.parse(ch, size)
+                            : TiffRawParser.parse(ch, size, item.mediaKind == Cr3Item.MediaKind.RAF);
                     item.metadata = meta;
                     item.metaLoaded = true;
                 }
-                cr3Orientation = meta.orientation;
+                rawOrientation = meta.orientation;
 
                 long offset = -1;
                 int length = 0;
@@ -203,8 +212,8 @@ public final class JpgExporter {
             }
         }
 
-        if (cr3Orientation >= 2 && cr3Orientation <= 8) {
-            data = patchOrientationIfMissing(context, data, cr3Orientation);
+        if (rawOrientation >= 2 && rawOrientation <= 8) {
+            data = patchOrientationIfMissing(context, data, rawOrientation);
         }
         return data;
     }

@@ -54,6 +54,9 @@ public final class Cr3BitmapDecoder {
         if (kind == null || kind == Cr3Item.MediaKind.CR3) {
             return readMetadata(resolver, uri, fileSizeHint);
         }
+        if (kind != Cr3Item.MediaKind.JPG && kind != Cr3Item.MediaKind.HIF) {
+            return readTiffRawMetadata(resolver, uri, fileSizeHint, kind);
+        }
         return readExifMetadata(resolver, uri, kind);
     }
 
@@ -67,6 +70,88 @@ public final class Cr3BitmapDecoder {
             int maxEdgePx) {
         if (kind == null || kind == Cr3Item.MediaKind.CR3) {
             return decodePreview(resolver, uri, fileSizeHint, existingMeta, preferFullRes, maxEdgePx);
+        }
+        if (kind != Cr3Item.MediaKind.JPG && kind != Cr3Item.MediaKind.HIF) {
+            return decodeTiffRawPreview(resolver, uri, fileSizeHint, kind, existingMeta, preferFullRes, maxEdgePx);
+        }
+        return decodeStandardImage(resolver, uri, kind, existingMeta, maxEdgePx);
+    }
+
+    private static Cr3Parser.Cr3Metadata readTiffRawMetadata(
+            ContentResolver resolver, Uri uri, long fileSizeHint, Cr3Item.MediaKind kind) {
+        try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r")) {
+            if (pfd != null) {
+                try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor())) {
+                    FileChannel ch = fis.getChannel();
+                    long size = fileSizeHint > 0 ? fileSizeHint : safeSize(ch);
+                    Cr3Parser.Cr3Metadata meta = TiffRawParser.parse(ch, size, kind == Cr3Item.MediaKind.RAF);
+                    if (meta != null && (meta.fullJpegLength > 0 || !meta.cameraModel.isEmpty())) {
+                        return meta;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return readExifMetadata(resolver, uri, kind);
+    }
+
+    private static DecodedPreview decodeTiffRawPreview(
+            ContentResolver resolver,
+            Uri uri,
+            long fileSizeHint,
+            Cr3Item.MediaKind kind,
+            Cr3Parser.Cr3Metadata existingMeta,
+            boolean preferFullRes,
+            int maxEdgePx) {
+        try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r")) {
+            if (pfd != null) {
+                try (FileInputStream fis = new FileInputStream(pfd.getFileDescriptor())) {
+                    FileChannel ch = fis.getChannel();
+                    long size = fileSizeHint > 0 ? fileSizeHint : safeSize(ch);
+                    Cr3Parser.Cr3Metadata meta = existingMeta != null
+                            ? existingMeta
+                            : TiffRawParser.parse(ch, size, kind == Cr3Item.MediaKind.RAF);
+
+                    long offset = -1;
+                    int length = 0;
+                    boolean usedFullRes = false;
+
+                    if (preferFullRes) {
+                        if (meta.fullJpegOffset >= 0 && meta.fullJpegLength > 0) {
+                            offset = meta.fullJpegOffset;
+                            length = meta.fullJpegLength;
+                            usedFullRes = true;
+                        } else if (meta.prvwOffset >= 0 && meta.prvwLength > 0) {
+                            offset = meta.prvwOffset;
+                            length = meta.prvwLength;
+                        } else if (meta.thmbOffset >= 0 && meta.thmbLength > 0) {
+                            offset = meta.thmbOffset;
+                            length = meta.thmbLength;
+                        }
+                    } else {
+                        if (meta.prvwOffset >= 0 && meta.prvwLength > 0) {
+                            offset = meta.prvwOffset;
+                            length = meta.prvwLength;
+                        } else if (meta.thmbOffset >= 0 && meta.thmbLength > 0) {
+                            offset = meta.thmbOffset;
+                            length = meta.thmbLength;
+                        } else if (meta.fullJpegOffset >= 0 && meta.fullJpegLength > 0) {
+                            offset = meta.fullJpegOffset;
+                            length = meta.fullJpegLength;
+                            usedFullRes = true;
+                        }
+                    }
+
+                    if (offset >= 0 && length > 0 && length <= 32 * 1024 * 1024) {
+                        byte[] jpegBytes = readExact(ch, offset, length);
+                        Bitmap bmp = decodeSampledAndRotated(jpegBytes, maxEdgePx, meta.getRotationDegrees());
+                        if (bmp != null) {
+                            return new DecodedPreview(bmp, meta, usedFullRes);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
         }
         return decodeStandardImage(resolver, uri, kind, existingMeta, maxEdgePx);
     }

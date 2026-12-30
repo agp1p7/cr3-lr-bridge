@@ -1005,7 +1005,7 @@ public class MainActivity extends Activity {
     private void scanSafFolder(Uri treeUri, String label, boolean silentOnFailure) {
         final int currentScan = scanSeq.incrementAndGet();
         scanningOverlay.setVisibility(View.VISIBLE);
-        tvScanningStatus.setText("正在掃描 " + label + " 中的照片（CR3/CR2/JPG/HIF）...");
+        tvScanningStatus.setText("正在掃描 " + label + " 中的照片（全品牌 RAW / JPG / HIF）...");
 
         new Thread(() -> {
             List<Cr3Item> found = new ArrayList<>();
@@ -1051,7 +1051,7 @@ public class MainActivity extends Activity {
                     showEmptyState(true);
                     if (!silentOnFailure) {
                         Toast.makeText(MainActivity.this,
-                                "資料夾中找不到支援的照片（CR3 / CR2 / JPG / HIF）",
+                                "資料夾中找不到支援的照片（CR3/CR2/ARW/NEF/RAF/DNG/ORF/RW2/JPG/HIF）",
                                 Toast.LENGTH_LONG).show();
                     }
                 } else {
@@ -2569,7 +2569,7 @@ public class MainActivity extends Activity {
             List<Cr3Item> sel = getSelectedItems();
             long bytes = 0L;
             for (Cr3Item item : sel) bytes += item.fileSize;
-            tvSummary.setText(String.format(Locale.US, "已勾選 %d 張 CR3（約 %.1f MB）",
+            tvSummary.setText(String.format(Locale.US, "已勾選 %d 張照片（約 %.1f MB）",
                     sel.size(), bytes / (1024.0 * 1024.0)));
         };
         refreshDialogSummary.run();
@@ -2811,7 +2811,7 @@ public class MainActivity extends Activity {
         if (activeQueue.isEmpty() || queueSentCount >= activeQueue.size()) {
             if (!activeQueue.isEmpty() && queueSentCount >= activeQueue.size()) {
                 Toast.makeText(this,
-                        "已完成送出全部 " + activeQueue.size() + " 張 CR3 至 Lightroom！",
+                        "已完成送出全部 " + activeQueue.size() + " 張照片至 Lightroom！",
                         Toast.LENGTH_LONG).show();
                 activeQueue.clear();
                 queueSentCount = 0;
