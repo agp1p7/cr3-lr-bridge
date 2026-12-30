@@ -14,11 +14,10 @@
             android:id="@+id/tvDialogSummary"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="serif"
-            android:text="已勾選 0 張 CR3（約 0 MB）"
+            android:fontFamily="sans-serif-medium"
+            android:text="已勾選 0 張照片（約 0 MB）"
             android:textColor="@color/ivory_text"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:textSize="16sp" />
 
         <TextView
             android:id="@+id/tvLrStatus"
@@ -196,7 +195,7 @@
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_btn_secondary"
             android:gravity="center"
-            android:text="匯出全尺寸 JPG 到小米相簿（無損原畫質）"
+            android:text="匯出全尺寸 JPG 到相簿（無損原畫質）"
             android:textColor="@color/amber_glow"
             android:textSize="13sp"
             android:textStyle="bold" />

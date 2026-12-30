@@ -66,27 +66,27 @@ public class HistogramView extends View {
     private void init(Context context) {
         float density = context.getResources().getDisplayMetrics().density;
 
-        bgPaint.setColor(Color.parseColor("#CC141311"));
+        bgPaint.setColor(Color.parseColor("#E6141416"));
         bgPaint.setStyle(Paint.Style.FILL);
 
-        borderPaint.setColor(Color.parseColor("#44EDE8DF"));
+        borderPaint.setColor(Color.parseColor("#3A3A40"));
         borderPaint.setStyle(Paint.Style.STROKE);
         borderPaint.setStrokeWidth(Math.max(1f, density));
 
-        gridPaint.setColor(Color.parseColor("#22EDE8DF"));
+        gridPaint.setColor(Color.parseColor("#22FFFFFF"));
         gridPaint.setStyle(Paint.Style.STROKE);
         gridPaint.setStrokeWidth(Math.max(1f, density * 0.7f));
 
-        barPaint.setColor(Color.parseColor("#CCE5A853"));
+        barPaint.setColor(Color.parseColor("#CCF4F4F5"));
         barPaint.setStyle(Paint.Style.FILL);
 
-        hiPaint.setColor(Color.parseColor("#FFE05A47"));
+        hiPaint.setColor(Color.parseColor("#FFE03125"));
         hiPaint.setStyle(Paint.Style.FILL);
 
-        loPaint.setColor(Color.parseColor("#FF60A5FA"));
+        loPaint.setColor(Color.parseColor("#FF4A9EFF"));
         loPaint.setStyle(Paint.Style.FILL);
 
-        textPaint.setColor(Color.parseColor("#FFEDE8DF"));
+        textPaint.setColor(Color.parseColor("#FFF4F4F5"));
         textPaint.setTextSize(10.5f * density);
         textPaint.setFakeBoldText(false);
     }
@@ -156,7 +156,7 @@ public class HistogramView extends View {
         if (w <= 0 || h <= 0) return;
 
         float density = getResources().getDisplayMetrics().density;
-        float radius = 10f * density;
+        float radius = 3f * density;
         float pad = 8f * density;
 
         cardRect.set(1f, 1f, w - 1f, h - 1f);

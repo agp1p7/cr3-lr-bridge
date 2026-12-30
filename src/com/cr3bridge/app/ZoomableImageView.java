@@ -97,11 +97,11 @@ public class ZoomableImageView extends ImageView {
         float d = context.getResources().getDisplayMetrics().density;
         faceStrokePaint.setStyle(Paint.Style.STROKE);
         faceStrokePaint.setStrokeWidth(Math.max(2f, 2.0f * d));
-        faceTextPaint.setColor(Color.parseColor("#FFF0EAE0"));
-        faceTextPaint.setTextSize(11f * d);
+        faceTextPaint.setColor(Color.parseColor("#FFF4F4F5"));
+        faceTextPaint.setTextSize(10.5f * d);
         faceTextPaint.setFakeBoldText(true);
         faceBgPaint.setStyle(Paint.Style.FILL);
-        faceBgPaint.setColor(Color.parseColor("#BF171513"));
+        faceBgPaint.setColor(Color.parseColor("#CC0B0B0C"));
     }
 
     public void setFaceOverlay(List<SmartCullMetrics.FaceBox> faces, boolean visible, int highlightedIndex) {
@@ -119,7 +119,7 @@ public class ZoomableImageView extends ImageView {
         if (imgRect == null || imgRect.width() <= 0 || imgRect.height() <= 0) return;
 
         float d = getResources().getDisplayMetrics().density;
-        float radius = 6f * d;
+        float radius = 2f * d;
         float padX = 5f * d;
         float padY = 2f * d;
         float textH = faceTextPaint.getTextSize();
@@ -134,11 +134,11 @@ public class ZoomableImageView extends ImageView {
 
             int color;
             if (fb.eyeOpenProb >= 0f && fb.eyeOpenProb < 0.35f) {
-                color = Color.parseColor("#FFC85A4A");
+                color = Color.parseColor("#FFE03125");
             } else if (i == highlightedFaceIndex) {
-                color = Color.parseColor("#FFE8B778");
+                color = Color.parseColor("#FFF4F4F5");
             } else {
-                color = Color.parseColor("#CC8AA889");
+                color = Color.parseColor("#CC5BB98B");
             }
             faceStrokePaint.setColor(color);
             faceRectTmp.set(l, t, r, b);

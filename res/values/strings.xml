@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RawBridge</string>
-    <string name="app_subtitle">深夜暗房・全品牌 RAW 極速挑片</string>
+    <string name="app_subtitle">RAW CULLING &amp; LIGHTROOM BRIDGE</string>
     <string name="btn_open_folder">開啟記憶卡</string>
-    <string name="btn_select_filtered">全選篩選</string>
-    <string name="btn_clear_selection">清除勾選</string>
-    <string name="btn_send_lr">送到 LR (0)</string>
-    <string name="empty_title">尚未開啟記憶卡資料夾</string>
-    <string name="empty_desc">插上 USB-C 讀卡機後，點擊右上角「開啟記憶卡」\n支援 Canon / Sony / Nikon / Fuji / DNG / ORF / RW2，零複製秒速預覽。</string>
+    <string name="btn_select_filtered">全選</string>
+    <string name="btn_clear_selection">清除</string>
+    <string name="btn_send_lr">送入 LR (0)</string>
+    <string name="empty_title">尚未開啟記憶卡</string>
+    <string name="empty_desc">接上 USB-C 讀卡機後，點選「開啟記憶卡」\n支援 CR3 / CR2 / ARW / NEF / RAF / DNG / ORF / RW2，零複製預覽</string>
     <string name="empty_open_btn">選擇記憶卡 / 資料夾</string>
     <string name="filter_all">全部</string>
-    <string name="filter_selected">已勾選</string>
-    <string name="filter_star_1">★1+</string>
-    <string name="filter_star_3">★3+</string>
-    <string name="filter_star_5">★5</string>
-    <string name="filter_unsent">未送出</string>
+    <string name="filter_selected">已選</string>
+    <string name="filter_star_1">1★+</string>
+    <string name="filter_star_3">3★+</string>
+    <string name="filter_star_5">5★</string>
+    <string name="filter_unsent">未送</string>
 </resources>

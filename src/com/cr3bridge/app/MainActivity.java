@@ -205,6 +205,7 @@ public class MainActivity extends Activity {
     private boolean compareSyncZoom = true;
     private boolean hudVisible = true;
     private Bitmap currentLoupeBitmap = null;
+    private Bitmap current1to1Bitmap = null;
     private Bitmap currentRotatedBitmap = null;
     private Bitmap currentOverlayBitmap = null;
     private final AtomicInteger loupeLoadSeq = new AtomicInteger(0);
@@ -353,6 +354,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
         releaseOverlayBitmap();
         releaseRotatedBitmap();
+        release1to1Bitmap();
         if (thumbExecutor != null) thumbExecutor.shutdownNow();
         if (fullResExecutor != null) fullResExecutor.shutdownNow();
         if (preloadExecutor != null) preloadExecutor.shutdownNow();
@@ -688,6 +690,7 @@ public class MainActivity extends Activity {
         for (Cr3Item item : filteredItems) {
             if (!item.selected) {
                 item.selected = true;
+                item.rejected = false;
                 changed.add(item);
             }
         }
@@ -743,7 +746,7 @@ public class MainActivity extends Activity {
         if (showFilmstrip && isLoupeOpen()) refreshLoupeFilmstrip();
         if (showToast) {
             Toast.makeText(this,
-                    item.rejected ? "✕ 已標記淘汰：" + item.displayName : "已取消淘汰標記",
+                    item.rejected ? "已標記淘汰：" + item.displayName : "已取消淘汰標記",
                     Toast.LENGTH_SHORT).show();
         }
         if (autoAdvance && item.rejected && currentLoupeIndex + 1 < filteredItems.size()) {
@@ -770,10 +773,33 @@ public class MainActivity extends Activity {
         item.userRotationDeg = ((item.userRotationDeg + deltaDeg) % 360 + 360) % 360;
         store.saveUserRotation(item);
         loupeFaceCycleIndex = -1;
+        if (item.smartAnalysis != null && item.smartAnalysis.primaryFaces != null) {
+            item.smartAnalysis.primaryFaces.clear();
+            item.smartAnalysis.primaryFaceCenterX = -1f;
+            item.smartAnalysis.primaryFaceCenterY = -1f;
+        }
         applyLoupeDisplayBitmap(loupeLoadSeq.get());
+        if (!updateVisibleGridItem(currentLoupeIndex)) gridAdapter.notifyDataSetChanged();
+        if (showFilmstrip && isLoupeOpen()) refreshLoupeFilmstrip();
         Toast.makeText(this,
                 item.userRotationDeg == 0 ? "已恢復原始方向" : ("已旋轉至 " + item.userRotationDeg + "°"),
                 Toast.LENGTH_SHORT).show();
+    }
+
+    private Bitmap getRotatedThumb(Bitmap src, String uriKey, int rotDeg) {
+        if (src == null || src.isRecycled() || rotDeg % 360 == 0) return src;
+        int normDeg = ((rotDeg % 360) + 360) % 360;
+        String rotKey = uriKey + "|r" + normDeg;
+        Bitmap cached = thumbCache.get(rotKey);
+        if (cached != null && !cached.isRecycled()) return cached;
+        Matrix m = new Matrix();
+        m.postRotate(normDeg);
+        Bitmap rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+        if (rotated != null && rotated != src) {
+            thumbCache.put(rotKey, rotated);
+            return rotated;
+        }
+        return src;
     }
 
     private void handleMouseSideButton(boolean isForward) {
@@ -784,12 +810,13 @@ public class MainActivity extends Activity {
                     Cr3Item item = getCurrentLoupeItem();
                     if (item != null) {
                         item.selected = !item.selected;
+                        if (item.selected) item.rejected = false;
                         store.saveSelected(item);
                         refreshLoupeHud();
                         updateFilterAndCounters();
                         gridAdapter.notifyDataSetChanged();
                         Toast.makeText(this,
-                                item.selected ? "✓ 已選入 LR" : "已取消選取",
+                                item.selected ? "已選入 LR" : "已取消選取",
                                 Toast.LENGTH_SHORT).show();
                     }
                     if (currentLoupeIndex + 1 < filteredItems.size()) stepLoupe(1);
@@ -803,12 +830,13 @@ public class MainActivity extends Activity {
                     if (item != null) {
                         item.rating = 5;
                         item.selected = true;
+                        item.rejected = false;
                         store.saveRating(item);
                         store.saveSelected(item);
                         refreshLoupeHud();
                         updateFilterAndCounters();
                         gridAdapter.notifyDataSetChanged();
-                        Toast.makeText(this, "★★★★★ 已評 5★ 並選入", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "已評 5★ 並選入", Toast.LENGTH_SHORT).show();
                     }
                     if (currentLoupeIndex + 1 < filteredItems.size()) stepLoupe(1);
                 } else {
@@ -1023,7 +1051,7 @@ public class MainActivity extends Activity {
         List<SmartCullMetrics.FaceBox> faces = (item != null && item.smartAnalysis != null)
                 ? item.smartAnalysis.primaryFaces
                 : null;
-        boolean visible = showFaceBoxes && item != null && item.userRotationDeg == 0 && !zebraEnabled && peakingLevel == 0;
+        boolean visible = showFaceBoxes && item != null && !zebraEnabled && peakingLevel == 0;
         loupeImage.setFaceOverlay(faces, visible, loupeFaceCycleIndex);
     }
 
@@ -1196,7 +1224,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (!hasBurst) {
-                Toast.makeText(this, "請先執行「✨ 智慧挑片」完成連拍分組", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "請先執行「智慧挑片」完成連拍分組", Toast.LENGTH_SHORT).show();
                 return;
             }
         }
@@ -1285,6 +1313,7 @@ public class MainActivity extends Activity {
             Cr3Item it = filteredItems.get(i);
             if (!it.selected) {
                 it.selected = true;
+                it.rejected = false;
                 changed.add(it);
             }
         }
@@ -1734,9 +1763,9 @@ public class MainActivity extends Activity {
         chipStar3.setText("★3+ (" + s3 + ")");
         chipStar5.setText("★5 (" + s5 + ")");
         chipUnsent.setText("未送出 (" + unsent + ")");
-        chipSmartPick.setText("✨ 推薦 (" + smartPick + ")");
-        chipSmartFlag.setText("⚠ 閉眼/失焦 (" + smartFlag + ")");
-        chipRejected.setText("✕ 淘汰 (" + rej + ")");
+        chipSmartPick.setText("優選 (" + smartPick + ")");
+        chipSmartFlag.setText("異常 (" + smartFlag + ")");
+        chipRejected.setText("淘汰 (" + rej + ")");
 
         setChipStyle(chipAll, filterMode == FilterMode.ALL);
         setChipStyle(chipSelected, filterMode == FilterMode.SELECTED);
@@ -1754,18 +1783,18 @@ public class MainActivity extends Activity {
         chipFacetFilter.setText(facetActive ? "進階篩選：開" : "進階篩選");
         setChipStyle(chipBurstStack, burstStacking);
         setChipStyle(chipPairRawJpg, pairRawJpg);
-        chipBurstStack.setText(burstStacking ? "📚 連拍折疊：開" : "📚 連拍折疊");
-        chipPairRawJpg.setText(pairRawJpg ? "RAW+JPG 合併：開" : "RAW+JPG 合併");
+        chipBurstStack.setText(burstStacking ? "連拍折疊：開" : "連拍折疊");
+        chipPairRawJpg.setText(pairRawJpg ? "RAW+JPG" : "分開顯示");
 
-        String sendLabel = "送到 LR (" + sel + ")";
+        String sendLabel = "送入 LR (" + sel + ")";
         btnSendLr.setText(sendLabel);
         btnLoupeSendLr.setText(sendLabel);
 
         double selMb = selBytes / (1024.0 * 1024.0);
         if (sel > 0) {
-            tvStatsSummary.setText(String.format(Locale.US, "已選 %d 張 · %.1f MB", sel, selMb));
+            tvStatsSummary.setText(String.format(Locale.US, "已選 %d / %.1f MB", sel, selMb));
         } else {
-            tvStatsSummary.setText(total > 0 ? "✨ 智慧挑片可抓連拍/閉眼/脫焦 · 右鍵勾選 · H 快捷鍵" : "");
+            tvStatsSummary.setText(total > 0 ? "右鍵選取 · Shift 連選 · H 快捷鍵" : "");
         }
     }
 
@@ -1797,7 +1826,7 @@ public class MainActivity extends Activity {
         CheckBox cbAutoRate = dialogView.findViewById(R.id.cbAutoRateRecommended);
 
         new AlertDialog.Builder(this)
-                .setTitle("✨ 智慧挑片（離線 AI 分析）")
+                .setTitle("智慧挑片（離線分析）")
                 .setView(dialogView)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("開始分析 (" + allItems.size() + " 張)", (d, w) -> {
@@ -1831,8 +1860,8 @@ public class MainActivity extends Activity {
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         DarkProgressHandle progress = showDarkProgressDialog(
-                "✨ 正在智慧分析照片",
-                "初始化人臉與銳利度引擎... (0 / " + itemsSnapshot.size() + ")",
+                "正在分析照片",
+                "初始化人臉與銳利度引擎 (0 / " + itemsSnapshot.size() + ")",
                 () -> cancelled.set(true));
 
         new Thread(() -> {
@@ -1861,6 +1890,7 @@ public class MainActivity extends Activity {
                         if (item.isSmartRecommended()) {
                             if (autoSelect && !item.selected) {
                                 item.selected = true;
+                                item.rejected = false;
                                 selChanged.add(item);
                             }
                             if (autoRate && item.rating == 0 && item.smartAnalysis != null) {
@@ -1942,6 +1972,7 @@ public class MainActivity extends Activity {
         currentLoupeBitmap = null;
         releaseOverlayBitmap();
         releaseRotatedBitmap();
+        release1to1Bitmap();
         loupeFaceCycleIndex = -1;
         currentLoupeIndex = -1;
         if (syncIdx >= 0 && syncIdx < filteredItems.size()) {
@@ -1963,6 +1994,13 @@ public class MainActivity extends Activity {
             currentRotatedBitmap.recycle();
         }
         currentRotatedBitmap = null;
+    }
+
+    private void release1to1Bitmap() {
+        if (current1to1Bitmap != null && !current1to1Bitmap.isRecycled()) {
+            current1to1Bitmap.recycle();
+        }
+        current1to1Bitmap = null;
     }
 
     private void stepLoupe(int delta) {
@@ -2026,17 +2064,19 @@ public class MainActivity extends Activity {
             String key = it.safUri.toString();
             Bitmap cached = thumbCache.get(key);
             if (cached != null && !cached.isRecycled()) {
-                iv.setImageBitmap(cached);
+                iv.setImageBitmap(getRotatedThumb(cached, key, it.userRotationDeg));
             } else {
                 iv.setBackgroundColor(getColor(R.color.vinyl_elevated));
                 final String pKey = it.getPersistKey();
+                final int rotDeg = it.userRotationDeg;
                 thumbExecutor.execute(() -> {
                     Bitmap diskBmp = diskThumbCache.get(pKey);
                     if (diskBmp != null) {
                         thumbCache.put(key, diskBmp);
+                        Bitmap displayBmp = getRotatedThumb(diskBmp, key, rotDeg);
                         runOnUiThread(() -> {
                             if (isLoupeOpen() && !isFinishing() && !isDestroyed()) {
-                                iv.setImageBitmap(diskBmp);
+                                iv.setImageBitmap(displayBmp);
                             }
                         });
                     }
@@ -2116,21 +2156,21 @@ public class MainActivity extends Activity {
         if (item.rejected) {
             btnLoupeReject.setBackgroundResource(R.drawable.bg_badge_smart_warn);
             btnLoupeReject.setTextColor(getColor(R.color.terracotta_red));
-            btnLoupeReject.setText("✕ 已淘汰");
+            btnLoupeReject.setText("已淘汰");
         } else {
             btnLoupeReject.setBackgroundResource(R.drawable.bg_btn_secondary);
             btnLoupeReject.setTextColor(getColor(R.color.terracotta_red));
-            btnLoupeReject.setText("✕ 淘汰");
+            btnLoupeReject.setText("淘汰");
         }
 
         if (item.selected) {
             btnLoupeSelect.setBackgroundResource(R.drawable.bg_btn_primary);
             btnLoupeSelect.setTextColor(getColor(R.color.vinyl_black));
-            btnLoupeSelect.setText("✓ 已選入 LR");
+            btnLoupeSelect.setText("已選入 LR");
         } else {
             btnLoupeSelect.setBackgroundResource(R.drawable.bg_btn_secondary);
             btnLoupeSelect.setTextColor(getColor(R.color.ivory_text));
-            btnLoupeSelect.setText("○ 選入 LR");
+            btnLoupeSelect.setText("選入 LR");
         }
 
         if (item.metadata != null) {
@@ -2173,23 +2213,29 @@ public class MainActivity extends Activity {
         btnLoupeZoomReset.setText("1.0x");
 
         final int targetMaxEdge = fullRes1to1Enabled ? 8192 : 3200;
-        final String fullCacheKey = fullRes1to1Enabled ? (uriKey + "|1to1") : uriKey;
 
-        Bitmap cachedFull = loupeCache.get(fullCacheKey);
-        if (cachedFull != null && !cachedFull.isRecycled()) {
-            currentLoupeBitmap = cachedFull;
-            tvLoupeResBadge.setText(cachedFull.getWidth() + "×" + cachedFull.getHeight()
-                    + (fullRes1to1Enabled ? " · 1:1" : ""));
-            tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
-            applyLoupeDisplayBitmap(seq);
-            if (showHistogram) loupeHistogram.setBitmap(cachedFull);
-            if (showFaceBoxes && (item.smartAnalysis == null
-                    || item.smartAnalysis.primaryFaces == null
-                    || item.smartAnalysis.primaryFaces.isEmpty())) {
-                detectFacesForCurrentLoupeAsync(false);
+        // Release any previous 1:1 bitmap before switching photos so huge 129MB buffers never linger
+        if (currentLoupeBitmap == current1to1Bitmap) {
+            currentLoupeBitmap = null;
+        }
+        release1to1Bitmap();
+
+        if (!fullRes1to1Enabled) {
+            Bitmap cachedFull = loupeCache.get(uriKey);
+            if (cachedFull != null && !cachedFull.isRecycled()) {
+                currentLoupeBitmap = cachedFull;
+                tvLoupeResBadge.setText(cachedFull.getWidth() + "×" + cachedFull.getHeight());
+                tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
+                applyLoupeDisplayBitmap(seq);
+                if (showHistogram) loupeHistogram.setBitmap(cachedFull);
+                if (showFaceBoxes && (item.smartAnalysis == null
+                        || item.smartAnalysis.primaryFaces == null
+                        || item.smartAnalysis.primaryFaces.isEmpty())) {
+                    detectFacesForCurrentLoupeAsync(false);
+                }
+                preloadLoupeNeighbors(index);
+                return;
             }
-            preloadLoupeNeighbors(index);
-            return;
         }
 
         tvLoupeResBadge.setText("載入預覽…");
@@ -2244,31 +2290,43 @@ public class MainActivity extends Activity {
                 Cr3BitmapDecoder.DecodedPreview full = Cr3BitmapDecoder.decodePreviewForKind(
                         getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, true, targetMaxEdge);
                 if (full != null && full.bitmap != null && loupeLoadSeq.get() == seq) {
-                    loupeCache.put(fullCacheKey, full.bitmap);
+                    if (!fullRes1to1Enabled) {
+                        loupeCache.put(uriKey, full.bitmap);
+                    }
                     runOnUiThread(() -> {
-                        if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
-                            currentLoupeBitmap = full.bitmap;
-                            if (!zebraEnabled && peakingLevel == 0 && item.userRotationDeg == 0) {
-                                releaseOverlayBitmap();
-                                releaseRotatedBitmap();
-                                loupeImage.setBitmapPreserveZoom(full.bitmap);
-                            } else {
-                                applyLoupeDisplayBitmap(seq);
+                        if (loupeLoadSeq.get() != seq && !isFinishing() && !isDestroyed()) {
+                            if (fullRes1to1Enabled && !full.bitmap.isRecycled()) {
+                                full.bitmap.recycle();
                             }
-                            if (showHistogram) loupeHistogram.setBitmap(full.bitmap);
-                            tvLoupeResBadge.setText(full.bitmap.getWidth() + "×" + full.bitmap.getHeight()
-                                    + (fullRes1to1Enabled ? " · 1:1" : ""));
-                            tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
-                            refreshLoupeHud();
-                            updateLoupeFaceOverlay();
-                            if (showFaceBoxes && (item.smartAnalysis == null
-                                    || item.smartAnalysis.primaryFaces == null
-                                    || item.smartAnalysis.primaryFaces.isEmpty())) {
-                                detectFacesForCurrentLoupeAsync(false);
-                            }
+                            return;
+                        }
+                        if (fullRes1to1Enabled) {
+                            release1to1Bitmap();
+                            current1to1Bitmap = full.bitmap;
+                        }
+                        currentLoupeBitmap = full.bitmap;
+                        if (!zebraEnabled && peakingLevel == 0 && item.userRotationDeg == 0) {
+                            releaseOverlayBitmap();
+                            releaseRotatedBitmap();
+                            loupeImage.setBitmapPreserveZoom(full.bitmap);
+                        } else {
+                            applyLoupeDisplayBitmap(seq);
+                        }
+                        if (showHistogram) loupeHistogram.setBitmap(full.bitmap);
+                        tvLoupeResBadge.setText(full.bitmap.getWidth() + "×" + full.bitmap.getHeight()
+                                + (fullRes1to1Enabled ? " · 1:1" : ""));
+                        tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
+                        refreshLoupeHud();
+                        updateLoupeFaceOverlay();
+                        if (showFaceBoxes && (item.smartAnalysis == null
+                                || item.smartAnalysis.primaryFaces == null
+                                || item.smartAnalysis.primaryFaces.isEmpty())) {
+                            detectFacesForCurrentLoupeAsync(false);
                         }
                     });
                     preloadLoupeNeighbors(index);
+                } else if (full != null && full.bitmap != null && fullRes1to1Enabled && !full.bitmap.isRecycled()) {
+                    full.bitmap.recycle();
                 }
             } else if (loupeLoadSeq.get() == seq) {
                 if (preview != null && preview.bitmap != null) {
@@ -2361,6 +2419,12 @@ public class MainActivity extends Activity {
                     releaseRotatedBitmap();
                     if (ownsRot) currentRotatedBitmap = finalRot;
                     updateLoupeFaceOverlay();
+                    if (showFaceBoxes && rotDeg != 0 && item != null
+                            && (item.smartAnalysis == null
+                                || item.smartAnalysis.primaryFaces == null
+                                || item.smartAnalysis.primaryFaces.isEmpty())) {
+                        detectFacesForCurrentLoupeAsync(false);
+                    }
                 });
             }
         });
@@ -2452,6 +2516,7 @@ public class MainActivity extends Activity {
         if (idx < 0 || idx >= filteredItems.size()) return;
         Cr3Item item = filteredItems.get(idx);
         item.selected = !item.selected;
+        if (item.selected) item.rejected = false;
         store.saveSelected(item);
         refreshCompareHeaders();
         updateFilterAndCounters();
@@ -2489,7 +2554,7 @@ public class MainActivity extends Activity {
             tvCompareTitleA.setTextColor(getColor(compareActiveIsA ? R.color.warm_amber : R.color.ivory_text));
             btnCompareSelectA.setBackgroundResource(a.selected ? R.drawable.bg_btn_primary : R.drawable.bg_btn_secondary);
             btnCompareSelectA.setTextColor(getColor(a.selected ? R.color.vinyl_black : R.color.ivory_text));
-            btnCompareSelectA.setText(a.selected ? "✓ 已選 A" : "○ 選 A");
+            btnCompareSelectA.setText(a.selected ? "已選 A" : "選 A");
             tvCompareInfoA.setText(buildCompareInfoText(a));
             btnCompareStarA.setText(a.rating + "★");
         }
@@ -2500,7 +2565,7 @@ public class MainActivity extends Activity {
             tvCompareTitleB.setTextColor(getColor(!compareActiveIsA ? R.color.warm_amber : R.color.ivory_text));
             btnCompareSelectB.setBackgroundResource(b.selected ? R.drawable.bg_btn_primary : R.drawable.bg_btn_secondary);
             btnCompareSelectB.setTextColor(getColor(b.selected ? R.color.vinyl_black : R.color.ivory_text));
-            btnCompareSelectB.setText(b.selected ? "✓ 已選 B" : "○ 選 B");
+            btnCompareSelectB.setText(b.selected ? "已選 B" : "選 B");
             tvCompareInfoB.setText(buildCompareInfoText(b));
             btnCompareStarB.setText(b.rating + "★");
         }
@@ -3067,6 +3132,7 @@ public class MainActivity extends Activity {
                     } else {
                         Cr3Item item = filteredItems.get(focusedGridIndex);
                         item.selected = !item.selected;
+                        if (item.selected) item.rejected = false;
                         lastSelectedGridIndex = focusedGridIndex;
                         store.saveSelected(item);
                         updateFilterAndCounters();
@@ -3151,7 +3217,7 @@ public class MainActivity extends Activity {
                 + "• Space / P：勾選 / 取消選入 LR（Shift+Space 區間連選）\n"
                 + "• 0 ～ 5：設定星等評分\n"
                 + "• Ctrl + A / Ctrl + D：全選目前篩選 / 清除勾選\n"
-                + "• F1 ～ F8：切換篩選（全部/已選/★1+/★3+/★5/未送/✨推薦/⚠異常）\n\n"
+                + "• F1 ～ F8：切換篩選（全部/已選/★1+/★3+/★5/未送/優選/異常）\n\n"
                 + "【鍵盤快捷鍵 — 大圖對焦】\n"
                 + "• ← / →（或 A / D）：上下張（放大時 A/D 平移）\n"
                 + "• Z：切換 1.0x ↔ 2.5x（多人合照輪流跳看每個人眼），+ / - 細調，R 重設\n"
@@ -3169,7 +3235,7 @@ public class MainActivity extends Activity {
                 + "• Space / P：勾選目前欄   • 0–5：評分目前欄\n"
                 + "• Z：切換 2.5x（自動對準人眼）   • S：開關同步縮放\n\n"
                 + "【全域】\n"
-                + "• Ctrl + O：開啟記憶卡   • Ctrl + I：✨ 智慧挑片\n"
+                + "• Ctrl + O：開啟記憶卡   • Ctrl + I：智慧挑片\n"
                 + "• Ctrl + E：送到 LR     • H / ?：本說明\n\n"
                 + "目前滑鼠側鍵：" + mouseSideAction.displayName;
 
@@ -3235,8 +3301,8 @@ public class MainActivity extends Activity {
 
         boolean lrInstalled = LightroomSender.isLightroomInstalled(this);
         tvLrStatus.setText(lrInstalled
-                ? "✓ 已偵測到 Adobe Lightroom Mobile (com.adobe.lrmobile)"
-                : "⚠ 未偵測到 Lightroom，將自動改用系統分享選單");
+                ? "已偵測到 Adobe Lightroom Mobile (com.adobe.lrmobile)"
+                : "未偵測到 Lightroom，將自動改用系統分享選單");
         tvLrStatus.setTextColor(getColor(lrInstalled ? R.color.sage_played : R.color.warm_amber));
 
         if (store.getTransferMode() == RatingStore.TransferMode.CACHE_COPY) {
@@ -3305,6 +3371,7 @@ public class MainActivity extends Activity {
                 boolean pick = item.rating >= 3;
                 if (item.selected != pick) {
                     item.selected = pick;
+                    if (pick) item.rejected = false;
                     changed.add(item);
                 }
                 if (pick) count++;
@@ -3562,7 +3629,7 @@ public class MainActivity extends Activity {
             if (burstStacking && gCount >= 2) {
                 boolean expanded = expandedBurstGroups.contains(gId);
                 holder.tvBurstBadge.setVisibility(View.VISIBLE);
-                holder.tvBurstBadge.setText(expanded ? ("收合 " + gCount) : ("📚 1/" + gCount));
+                holder.tvBurstBadge.setText(expanded ? ("收合 " + gCount) : ("1/" + gCount));
                 holder.tvBurstBadge.setOnClickListener(v -> {
                     if (expandedBurstGroups.contains(gId)) {
                         expandedBurstGroups.remove(gId);
@@ -3599,6 +3666,7 @@ public class MainActivity extends Activity {
                 return;
             }
             item.selected = !item.selected;
+            if (item.selected) item.rejected = false;
             int prevFocus = focusedGridIndex;
             focusedGridIndex = position;
             lastSelectedGridIndex = position;
@@ -3611,7 +3679,7 @@ public class MainActivity extends Activity {
         holder.ivThumb.setTag(uriKey);
         Bitmap cached = thumbCache.get(uriKey);
         if (cached != null) {
-            holder.ivThumb.setImageBitmap(cached);
+            holder.ivThumb.setImageBitmap(getRotatedThumb(cached, uriKey, item.userRotationDeg));
         } else {
             holder.ivThumb.setImageBitmap(null);
             if (thumbInFlight.add(uriKey)) {
@@ -3621,6 +3689,7 @@ public class MainActivity extends Activity {
                         Bitmap diskBmp = diskThumbCache.get(persistKey);
                         if (diskBmp != null) {
                             thumbCache.put(uriKey, diskBmp);
+                            Bitmap displayBmp = getRotatedThumb(diskBmp, uriKey, item.userRotationDeg);
                             runOnUiThread(() -> {
                                 if (isFinishing() || isDestroyed()) return;
                                 int count = gridPhotos.getChildCount();
@@ -3629,7 +3698,7 @@ public class MainActivity extends Activity {
                                     if (child != null && child.getTag() instanceof ViewHolder) {
                                         ViewHolder vh = (ViewHolder) child.getTag();
                                         if (uriKey.equals(vh.ivThumb.getTag())) {
-                                            vh.ivThumb.setImageBitmap(diskBmp);
+                                            vh.ivThumb.setImageBitmap(displayBmp);
                                             if (item.metadata != null) {
                                                 vh.tvCardExif.setText(item.metadata.shortExifSummary());
                                             }
@@ -3651,6 +3720,9 @@ public class MainActivity extends Activity {
                                 final Bitmap toCache = res.bitmap;
                                 diskWriteExecutor.execute(() -> diskThumbCache.put(persistKey, toCache));
                             }
+                            Bitmap displayBmp = res.bitmap != null
+                                    ? getRotatedThumb(res.bitmap, uriKey, item.userRotationDeg)
+                                    : null;
                             runOnUiThread(() -> {
                                 if (isFinishing() || isDestroyed()) return;
                                 int count = gridPhotos.getChildCount();
@@ -3659,8 +3731,8 @@ public class MainActivity extends Activity {
                                     if (child != null && child.getTag() instanceof ViewHolder) {
                                         ViewHolder vh = (ViewHolder) child.getTag();
                                         if (uriKey.equals(vh.ivThumb.getTag())) {
-                                            if (res.bitmap != null) {
-                                                vh.ivThumb.setImageBitmap(res.bitmap);
+                                            if (displayBmp != null) {
+                                                vh.ivThumb.setImageBitmap(displayBmp);
                                             }
                                             vh.tvCardExif.setText(item.metadata.shortExifSummary());
                                             break;
@@ -3740,6 +3812,7 @@ public class MainActivity extends Activity {
                                 } else {
                                     Cr3Item target = filteredItems.get(idx);
                                     target.selected = !target.selected;
+                                    if (target.selected) target.rejected = false;
                                     int prevFocus = focusedGridIndex;
                                     focusedGridIndex = idx;
                                     lastSelectedGridIndex = idx;

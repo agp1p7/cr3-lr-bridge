@@ -1,21 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="vinyl_black">#0E0D0C</color>
-    <color name="vinyl_charcoal">#171513</color>
-    <color name="vinyl_elevated">#211E1B</color>
-    <color name="vinyl_surface_variant">#2A2622</color>
-    <color name="vinyl_hairline">#2E2924</color>
+    <!-- Leica / Capture One calibrated neutral optical grays (zero color bias) -->
+    <color name="vinyl_black">#0B0B0C</color>
+    <color name="vinyl_charcoal">#141416</color>
+    <color name="vinyl_elevated">#1C1C1F</color>
+    <color name="vinyl_surface_variant">#26262A</color>
+    <color name="vinyl_hairline">#27272B</color>
 
-    <color name="warm_amber">#D99B52</color>
-    <color name="amber_glow">#E8B778</color>
-    <color name="amber_muted">#6E4E29</color>
-    <color name="amber_muted_50">#806E4E29</color>
+    <!-- Primary active highlight: crisp pure optical white -->
+    <color name="warm_amber">#F4F4F5</color>
+    <color name="amber_glow">#E4E4E7</color>
+    <color name="amber_muted">#3F3F46</color>
+    <color name="amber_muted_50">#8027272B</color>
 
-    <color name="ivory_text">#F0EAE0</color>
-    <color name="warm_sand">#A89E91</color>
-    <color name="muted_ash">#6E665D</color>
-    <color name="terracotta_red">#C85A4A</color>
-    <color name="sage_played">#8AA889</color>
+    <!-- Typography & optical semantic accents -->
+    <color name="ivory_text">#F4F4F5</color>
+    <color name="warm_sand">#9A9AA3</color>
+    <color name="muted_ash">#5C5C66</color>
+    <color name="terracotta_red">#E03125</color>
+    <color name="sage_played">#5BB98B</color>
 
-    <color name="scrim_charcoal">#D9171513</color>
+    <color name="scrim_charcoal">#E60B0B0C</color>
 </resources>

@@ -7,16 +7,16 @@
         <item name="android:colorBackground">@color/vinyl_black</item>
         <item name="android:statusBarColor">@color/vinyl_black</item>
         <item name="android:navigationBarColor">@color/vinyl_black</item>
-        <item name="android:colorPrimary">@color/warm_amber</item>
-        <item name="android:colorAccent">@color/warm_amber</item>
+        <item name="android:colorPrimary">@color/ivory_text</item>
+        <item name="android:colorAccent">@color/ivory_text</item>
         <item name="android:textColorPrimary">@color/ivory_text</item>
         <item name="android:textColorSecondary">@color/warm_sand</item>
-        <item name="android:alertDialogTheme">@style/ShiyinAlertDialog</item>
+        <item name="android:alertDialogTheme">@style/RawBridgeDialog</item>
     </style>
 
-    <style name="ShiyinAlertDialog" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
+    <style name="RawBridgeDialog" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
         <item name="android:windowBackground">@drawable/bg_dialog_surface</item>
-        <item name="android:colorAccent">@color/warm_amber</item>
+        <item name="android:colorAccent">@color/ivory_text</item>
         <item name="android:textColorPrimary">@color/ivory_text</item>
         <item name="android:textColorSecondary">@color/warm_sand</item>
     </style>

@@ -521,19 +521,19 @@ public final class SmartCullMetrics {
     private static void buildLabels(PhotoAnalysis a) {
         switch (a.verdict) {
             case BURST_BEST:
-                a.shortTag = "✨ " + a.finalScore;
+                a.shortTag = "優選 " + a.finalScore;
                 break;
             case RECOMMENDED:
-                a.shortTag = "✨ " + a.finalScore;
+                a.shortTag = "推薦 " + a.finalScore;
                 break;
             case CLOSED_EYES:
-                a.shortTag = "😑 閉眼";
+                a.shortTag = "閉眼";
                 break;
             case BLURRY:
-                a.shortTag = "🌀 失焦";
+                a.shortTag = "失焦";
                 break;
             case EXPOSURE_BAD:
-                a.shortTag = a.meanLuma > 180.0 ? "☀ 過曝" : "🌑 過暗";
+                a.shortTag = a.meanLuma > 180.0 ? "過曝" : "欠曝";
                 break;
             default:
                 a.shortTag = "";
@@ -542,30 +542,30 @@ public final class SmartCullMetrics {
 
         StringBuilder sb = new StringBuilder();
         if (a.verdict == CullVerdict.BURST_BEST) {
-            sb.append("✨ 連拍優選 ").append(a.finalScore).append("分");
+            sb.append("連拍優選 ").append(a.finalScore);
         } else if (a.verdict == CullVerdict.RECOMMENDED) {
-            sb.append("✨ 推薦 ").append(a.finalScore).append("分");
+            sb.append("推薦 ").append(a.finalScore);
         } else if (a.verdict == CullVerdict.CLOSED_EYES) {
-            sb.append("⚠ 偵測到閉眼 (").append(a.finalScore).append("分)");
+            sb.append("閉眼 (").append(a.finalScore).append(")");
         } else if (a.verdict == CullVerdict.BLURRY) {
-            sb.append("⚠ 疑似脫焦 (").append(a.finalScore).append("分)");
+            sb.append("疑似失焦 (").append(a.finalScore).append(")");
         } else if (a.verdict == CullVerdict.EXPOSURE_BAD) {
-            sb.append(a.meanLuma > 180.0 ? "⚠ 高光過曝 (" : "⚠ 暗部欠曝 (").append(a.finalScore).append("分)");
+            sb.append(a.meanLuma > 180.0 ? "高光過曝 (" : "暗部欠曝 (").append(a.finalScore).append(")");
         } else {
-            sb.append("一般 ").append(a.finalScore).append("分");
+            sb.append("評分 ").append(a.finalScore);
         }
 
         if (a.burstSize >= 2) {
-            sb.append(" · 連拍組 #").append(a.burstGroupId)
+            sb.append("  /  連拍 #").append(a.burstGroupId)
                     .append(" (").append(a.burstRank).append("/").append(a.burstSize).append(")");
         }
         if (a.primaryFaceCount > 0) {
-            sb.append(" · ").append(a.primaryFaceCount).append("人臉");
+            sb.append("  /  ").append(a.primaryFaceCount).append(" 人臉");
             if (a.minEyeOpenProb >= 0f) {
-                sb.append(a.minEyeOpenProb >= 0.35f ? " · 睜眼 ✓" : " · 閉眼");
+                sb.append(a.minEyeOpenProb >= 0.35f ? " · 睜眼" : " · 閉眼");
             }
         } else {
-            sb.append(" · 街景/無明顯人臉");
+            sb.append("  /  無明顯人臉");
         }
         a.detailSummary = sb.toString();
     }

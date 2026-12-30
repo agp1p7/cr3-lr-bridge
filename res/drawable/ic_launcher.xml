@@ -4,53 +4,51 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Warm obsidian rounded backdrop -->
+    <!-- Anodized matte obsidian chassis -->
     <path
-        android:fillColor="#171513"
-        android:strokeColor="#2E2924"
-        android:strokeWidth="1.5"
-        android:pathData="M24,8 L84,8 A16,16 0 0,1 100,24 L100,84 A16,16 0 0,1 84,100 L24,100 A16,16 0 0,1 8,84 L8,24 A16,16 0 0,1 24,8 Z" />
-    <!-- Outer camera lens barrel -->
+        android:fillColor="#141416"
+        android:strokeColor="#2E2E33"
+        android:strokeWidth="1.2"
+        android:pathData="M22,8 L86,8 A14,14 0 0,1 100,22 L100,86 A14,14 0 0,1 86,100 L22,100 A14,14 0 0,1 8,86 L8,22 A14,14 0 0,1 22,8 Z" />
+    <!-- Precision machined outer ring -->
     <path
-        android:fillColor="#0E0D0C"
-        android:strokeColor="#3A332C"
-        android:strokeWidth="1.5"
-        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z" />
-    <!-- Concentric lens barrel grooves (mirroring vinyl grooves) -->
+        android:fillColor="#0B0B0C"
+        android:strokeColor="#3A3A40"
+        android:strokeWidth="1.2"
+        android:pathData="M54,20 A34,34 0 1,1 53.99,20 Z" />
+    <!-- Subtle concentric aperture rings -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#2A2520"
+        android:strokeColor="#27272B"
         android:strokeWidth="0.9"
-        android:pathData="M54,27 A27,27 0 1,1 53.99,27 Z" />
+        android:pathData="M54,26 A28,28 0 1,1 53.99,26 Z" />
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#2E2822"
+        android:strokeColor="#27272B"
         android:strokeWidth="0.9"
         android:pathData="M54,32 A22,22 0 1,1 53.99,32 Z" />
+    <!-- Dark coated optical glass element -->
+    <path
+        android:fillColor="#18181B"
+        android:strokeColor="#52525B"
+        android:strokeWidth="1.0"
+        android:pathData="M54,38 A16,16 0 1,1 53.99,38 Z" />
+    <!-- Crisp optical specular glint -->
+    <path
+        android:fillColor="#F4F4F5"
+        android:pathData="M48.5,46 A2.4,2.4 0 1,1 48.49,46 Z" />
+    <path
+        android:fillColor="#52525B"
+        android:pathData="M58.5,58 A1.6,1.6 0 1,1 58.49,58 Z" />
+    <!-- Subtle viewfinder corner marks -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#2A2520"
-        android:strokeWidth="0.9"
-        android:pathData="M54,37 A17,17 0 1,1 53.99,37 Z" />
-    <!-- Warm amber aperture center -->
+        android:strokeColor="#D4D4D8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="square"
+        android:pathData="M24,31 L24,24 L31,24 M77,24 L84,24 L84,31 M24,77 L24,84 L31,84 M77,84 L84,84 L84,77" />
+    <!-- Signature Leica Red lens mount alignment dot -->
     <path
-        android:fillColor="#D99B52"
-        android:pathData="M54,42 A12,12 0 1,1 53.99,42 Z" />
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#6E4E29"
-        android:strokeWidth="0.8"
-        android:pathData="M54,44.5 A9.5,9.5 0 1,1 53.99,44.5 Z" />
-    <!-- Ivory lens gleam / center point -->
-    <path
-        android:fillColor="#F0EAE0"
-        android:pathData="M54,51 A3,3 0 1,1 53.99,51 Z" />
-    <!-- AmberGlow corner viewfinder accents -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#E8B778"
-        android:strokeWidth="2.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M24,33 L24,24 L33,24 M75,24 L84,24 L84,33 M24,75 L24,84 L33,84 M75,84 L84,84 L84,75" />
+        android:fillColor="#E03125"
+        android:pathData="M82,19 A3.6,3.6 0 1,1 81.99,19 Z" />
 </vector>
