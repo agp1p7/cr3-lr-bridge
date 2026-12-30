@@ -15,7 +15,11 @@
 # Keep ML Kit Face Detection & Vision runtime components
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.vision.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_face.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-keep class com.google.android.libraries.vision.** { *; }
 -keep class com.google.android.odml.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -keepclassmembers class * {
     @com.google.android.gms.common.annotation.KeepName *;
 }

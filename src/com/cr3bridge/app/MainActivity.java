@@ -93,7 +93,8 @@ public class MainActivity extends Activity {
     private boolean autoAdvance = false;
     private boolean showHistogram = false;
     private boolean zebraEnabled = false;
-    private boolean peakingEnabled = false;
+    private int peakingLevel = 0; // 0=off, 1=standard, 2=high sensitivity
+    private boolean fullRes1to1Enabled = false;
     private boolean bwPreviewEnabled = false;
     private boolean showFaceBoxes = false;
     private boolean showFilmstrip = true;
@@ -161,6 +162,7 @@ public class MainActivity extends Activity {
     private TextView btnLoupeHistogram;
     private TextView btnLoupeZebra;
     private TextView btnLoupePeaking;
+    private TextView btnLoupeFullRes;
     private TextView btnLoupeFaces;
     private TextView btnLoupeRotate;
     private TextView btnLoupeBw;
@@ -414,6 +416,7 @@ public class MainActivity extends Activity {
         btnLoupeHistogram = findViewById(R.id.btnLoupeHistogram);
         btnLoupeZebra = findViewById(R.id.btnLoupeZebra);
         btnLoupePeaking = findViewById(R.id.btnLoupePeaking);
+        btnLoupeFullRes = findViewById(R.id.btnLoupeFullRes);
         btnLoupeFaces = findViewById(R.id.btnLoupeFaces);
         btnLoupeRotate = findViewById(R.id.btnLoupeRotate);
         btnLoupeBw = findViewById(R.id.btnLoupeBw);
@@ -501,21 +504,25 @@ public class MainActivity extends Activity {
         });
         btnLoupeZebra.setOnClickListener(v -> {
             zebraEnabled = !zebraEnabled;
-            if (zebraEnabled) peakingEnabled = false;
+            if (zebraEnabled) peakingLevel = 0;
             updateLoupeToolButtons();
             applyLoupeDisplayBitmap(loupeLoadSeq.get());
         });
-        btnLoupePeaking.setOnClickListener(v -> {
-            peakingEnabled = !peakingEnabled;
-            if (peakingEnabled) zebraEnabled = false;
-            updateLoupeToolButtons();
-            applyLoupeDisplayBitmap(loupeLoadSeq.get());
-        });
+        btnLoupePeaking.setOnClickListener(v -> cycleFocusPeaking());
+        btnLoupeFullRes.setOnClickListener(v -> toggleFullRes1to1());
         btnLoupeFaces.setOnClickListener(v -> {
             showFaceBoxes = !showFaceBoxes;
             store.setShowFaceBoxes(showFaceBoxes);
             updateLoupeToolButtons();
             updateLoupeFaceOverlay();
+            if (showFaceBoxes && isLoupeOpen()) {
+                Cr3Item cur = getCurrentLoupeItem();
+                if (cur != null && (cur.smartAnalysis == null
+                        || cur.smartAnalysis.primaryFaces == null
+                        || cur.smartAnalysis.primaryFaces.isEmpty())) {
+                    detectFacesForCurrentLoupeAsync(false);
+                }
+            }
         });
         btnLoupeRotate.setOnClickListener(v -> rotateCurrentLoupeItem(90));
         btnLoupeBw.setOnClickListener(v -> {
@@ -905,6 +912,75 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void cycleFocusPeaking() {
+        peakingLevel = (peakingLevel + 1) % 3;
+        if (peakingLevel > 0) zebraEnabled = false;
+        updateLoupeToolButtons();
+        applyLoupeDisplayBitmap(loupeLoadSeq.get());
+        String msg = peakingLevel == 0
+                ? "對焦峰值：關閉"
+                : (peakingLevel == FocusPeakingHelper.LEVEL_HIGH ? "對焦峰值：高靈敏" : "對焦峰值：標準");
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private void toggleFullRes1to1() {
+        fullRes1to1Enabled = !fullRes1to1Enabled;
+        updateLoupeToolButtons();
+        if (isLoupeOpen() && currentLoupeIndex >= 0) {
+            Toast.makeText(this,
+                    fullRes1to1Enabled ? "已切換 1:1 原尺寸驗焦（最高 8192px）" : "已切回高速檢視（3200px）",
+                    Toast.LENGTH_SHORT).show();
+            loadLoupePhoto(currentLoupeIndex);
+        }
+    }
+
+    private void detectFacesForCurrentLoupeAsync(boolean zoomAfterDetect) {
+        final Cr3Item item = getCurrentLoupeItem();
+        final Bitmap src = currentRotatedBitmap != null ? currentRotatedBitmap : currentLoupeBitmap;
+        if (item == null || src == null || src.isRecycled()) {
+            if (zoomAfterDetect) loupeImage.toggleQuickZoom();
+            return;
+        }
+        final int expectedSeq = loupeLoadSeq.get();
+        final int rotDeg = item.userRotationDeg;
+        if (zoomAfterDetect) {
+            Toast.makeText(this, "偵測人眼中…", Toast.LENGTH_SHORT).show();
+        }
+        preloadExecutor.execute(() -> {
+            List<SmartCullMetrics.FaceBox> faces = SmartCuller.detectFacesOnBitmap(src);
+            runOnUiThread(() -> {
+                if (loupeLoadSeq.get() != expectedSeq || isFinishing() || isDestroyed()) return;
+                if (faces != null && !faces.isEmpty()) {
+                    if (item.smartAnalysis == null) {
+                        item.smartAnalysis = new SmartCullMetrics.PhotoAnalysis();
+                    }
+                    item.smartAnalysis.primaryFaces = faces;
+                    item.smartAnalysis.primaryFaceCount = faces.size();
+                    item.smartAnalysis.primaryFaceCenterX = faces.get(0).eyeX;
+                    item.smartAnalysis.primaryFaceCenterY = faces.get(0).eyeY;
+                    if (rotDeg == 0) {
+                        store.saveSmartAnalysisBatch(Collections.singletonList(item));
+                    }
+                    updateLoupeFaceOverlay();
+                    if (zoomAfterDetect) {
+                        loupeFaceCycleIndex = 0;
+                        SmartCullMetrics.FaceBox fb = faces.get(0);
+                        loupeImage.zoomToNormalizedPoint(2.5f, fb.eyeX, fb.eyeY);
+                        updateLoupeFaceOverlay();
+                        if (faces.size() > 1) {
+                            Toast.makeText(this, "已偵測 " + faces.size() + " 張人臉（再按 Z 切換）", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                } else {
+                    if (zoomAfterDetect) {
+                        loupeImage.toggleQuickZoom(0.5f, 0.5f);
+                        Toast.makeText(this, "未偵測到人臉，已放大中央", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        });
+    }
+
     private void toggleLoupeSmartZoom() {
         Cr3Item item = getCurrentLoupeItem();
         if (item != null && item.smartAnalysis != null
@@ -933,6 +1009,10 @@ public class MainActivity extends Activity {
             loupeImage.toggleQuickZoom(
                     item.smartAnalysis.primaryFaceCenterX,
                     item.smartAnalysis.primaryFaceCenterY);
+            return;
+        }
+        if (loupeImage.getRelativeZoom() < 1.8f && currentLoupeBitmap != null && !currentLoupeBitmap.isRecycled()) {
+            detectFacesForCurrentLoupeAsync(true);
         } else {
             loupeImage.toggleQuickZoom();
         }
@@ -943,7 +1023,7 @@ public class MainActivity extends Activity {
         List<SmartCullMetrics.FaceBox> faces = (item != null && item.smartAnalysis != null)
                 ? item.smartAnalysis.primaryFaces
                 : null;
-        boolean visible = showFaceBoxes && item != null && item.userRotationDeg == 0 && !zebraEnabled && !peakingEnabled;
+        boolean visible = showFaceBoxes && item != null && item.userRotationDeg == 0 && !zebraEnabled && peakingLevel == 0;
         loupeImage.setFaceOverlay(faces, visible, loupeFaceCycleIndex);
     }
 
@@ -1247,7 +1327,12 @@ public class MainActivity extends Activity {
     private void updateLoupeToolButtons() {
         setChipStyle(btnLoupeHistogram, showHistogram);
         setChipStyle(btnLoupeZebra, zebraEnabled);
-        setChipStyle(btnLoupePeaking, peakingEnabled);
+        setChipStyle(btnLoupePeaking, peakingLevel > 0);
+        btnLoupePeaking.setText(peakingLevel == 0
+                ? "對焦峰值"
+                : (peakingLevel == FocusPeakingHelper.LEVEL_HIGH ? "峰值：高" : "峰值：標準"));
+        setChipStyle(btnLoupeFullRes, fullRes1to1Enabled);
+        btnLoupeFullRes.setText(fullRes1to1Enabled ? "1:1 原圖：開" : "1:1 原圖");
         setChipStyle(btnLoupeFaces, showFaceBoxes);
         setChipStyle(btnLoupeBw, bwPreviewEnabled);
         setChipStyle(btnLoupeFilmstrip, showFilmstrip);
@@ -2087,13 +2172,22 @@ public class MainActivity extends Activity {
         if (showFilmstrip) refreshLoupeFilmstrip();
         btnLoupeZoomReset.setText("1.0x");
 
-        Bitmap cachedFull = loupeCache.get(uriKey);
+        final int targetMaxEdge = fullRes1to1Enabled ? 8192 : 3200;
+        final String fullCacheKey = fullRes1to1Enabled ? (uriKey + "|1to1") : uriKey;
+
+        Bitmap cachedFull = loupeCache.get(fullCacheKey);
         if (cachedFull != null && !cachedFull.isRecycled()) {
             currentLoupeBitmap = cachedFull;
-            tvLoupeResBadge.setText("高畫質快取");
+            tvLoupeResBadge.setText(cachedFull.getWidth() + "×" + cachedFull.getHeight()
+                    + (fullRes1to1Enabled ? " · 1:1" : ""));
             tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
             applyLoupeDisplayBitmap(seq);
             if (showHistogram) loupeHistogram.setBitmap(cachedFull);
+            if (showFaceBoxes && (item.smartAnalysis == null
+                    || item.smartAnalysis.primaryFaces == null
+                    || item.smartAnalysis.primaryFaces.isEmpty())) {
+                detectFacesForCurrentLoupeAsync(false);
+            }
             preloadLoupeNeighbors(index);
             return;
         }
@@ -2108,7 +2202,7 @@ public class MainActivity extends Activity {
         loupeImage.setBitmapResetZoom(cachedThumb);
         if (showHistogram) loupeHistogram.setBitmap(cachedThumb);
 
-        // Phase 1: fast PRVW (or THMB) load, Phase 2: upgrade to Full-Res Track-1 JPEG (3200px)
+        // Phase 1: fast PRVW (or THMB) load, Phase 2: upgrade to Full-Res Track-1 JPEG (3200px or 8192px 1:1)
         fullResExecutor.execute(() -> {
             if (loupeLoadSeq.get() != seq) return;
 
@@ -2118,13 +2212,13 @@ public class MainActivity extends Activity {
                 item.metadata = preview.metadata;
                 item.metaLoaded = true;
                 if (preview.bitmap != null && loupeLoadSeq.get() == seq) {
-                    if (preview.isFullRes) {
+                    if (preview.isFullRes && !fullRes1to1Enabled) {
                         loupeCache.put(uriKey, preview.bitmap);
                     }
                     runOnUiThread(() -> {
                         if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
                             currentLoupeBitmap = preview.bitmap;
-                            if (!zebraEnabled && !peakingEnabled && item.userRotationDeg == 0) {
+                            if (!zebraEnabled && peakingLevel == 0 && item.userRotationDeg == 0) {
                                 releaseOverlayBitmap();
                                 releaseRotatedBitmap();
                                 loupeImage.setBitmapResetZoom(preview.bitmap);
@@ -2132,9 +2226,10 @@ public class MainActivity extends Activity {
                                 applyLoupeDisplayBitmap(seq);
                             }
                             if (showHistogram) loupeHistogram.setBitmap(preview.bitmap);
-                            tvLoupeResBadge.setText(preview.isFullRes ? "高畫質對焦" : "載入全尺寸…");
+                            tvLoupeResBadge.setText(preview.bitmap.getWidth() + "×" + preview.bitmap.getHeight()
+                                    + (preview.isFullRes && !fullRes1to1Enabled ? "" : "…"));
                             tvLoupeResBadge.setTextColor(getColor(
-                                    preview.isFullRes ? R.color.sage_played : R.color.warm_amber));
+                                    preview.isFullRes && !fullRes1to1Enabled ? R.color.sage_played : R.color.warm_amber));
                             refreshLoupeHud();
                             updateLoupeFaceOverlay();
                         }
@@ -2145,15 +2240,15 @@ public class MainActivity extends Activity {
             if (loupeLoadSeq.get() != seq) return;
 
             if (item.metadata != null && item.metadata.fullJpegOffset >= 0 && item.metadata.fullJpegLength > 0
-                    && (preview == null || !preview.isFullRes)) {
+                    && (fullRes1to1Enabled || preview == null || !preview.isFullRes)) {
                 Cr3BitmapDecoder.DecodedPreview full = Cr3BitmapDecoder.decodePreviewForKind(
-                        getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, true, 3200);
+                        getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, true, targetMaxEdge);
                 if (full != null && full.bitmap != null && loupeLoadSeq.get() == seq) {
-                    loupeCache.put(uriKey, full.bitmap);
+                    loupeCache.put(fullCacheKey, full.bitmap);
                     runOnUiThread(() -> {
                         if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
                             currentLoupeBitmap = full.bitmap;
-                            if (!zebraEnabled && !peakingEnabled && item.userRotationDeg == 0) {
+                            if (!zebraEnabled && peakingLevel == 0 && item.userRotationDeg == 0) {
                                 releaseOverlayBitmap();
                                 releaseRotatedBitmap();
                                 loupeImage.setBitmapPreserveZoom(full.bitmap);
@@ -2161,10 +2256,16 @@ public class MainActivity extends Activity {
                                 applyLoupeDisplayBitmap(seq);
                             }
                             if (showHistogram) loupeHistogram.setBitmap(full.bitmap);
-                            tvLoupeResBadge.setText("高畫質對焦");
+                            tvLoupeResBadge.setText(full.bitmap.getWidth() + "×" + full.bitmap.getHeight()
+                                    + (fullRes1to1Enabled ? " · 1:1" : ""));
                             tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
                             refreshLoupeHud();
                             updateLoupeFaceOverlay();
+                            if (showFaceBoxes && (item.smartAnalysis == null
+                                    || item.smartAnalysis.primaryFaces == null
+                                    || item.smartAnalysis.primaryFaces.isEmpty())) {
+                                detectFacesForCurrentLoupeAsync(false);
+                            }
                         }
                     });
                     preloadLoupeNeighbors(index);
@@ -2175,9 +2276,17 @@ public class MainActivity extends Activity {
                 }
                 runOnUiThread(() -> {
                     if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
-                        tvLoupeResBadge.setText(preview != null && preview.isFullRes ? "高畫質對焦" : "標準預覽");
+                        String dim = (preview != null && preview.bitmap != null)
+                                ? (preview.bitmap.getWidth() + "×" + preview.bitmap.getHeight())
+                                : "標準預覽";
+                        tvLoupeResBadge.setText(dim);
                         tvLoupeResBadge.setTextColor(getColor(
                                 preview != null && preview.isFullRes ? R.color.sage_played : R.color.warm_sand));
+                        if (showFaceBoxes && (item.smartAnalysis == null
+                                || item.smartAnalysis.primaryFaces == null
+                                || item.smartAnalysis.primaryFaces.isEmpty())) {
+                            detectFacesForCurrentLoupeAsync(false);
+                        }
                     }
                 });
                 preloadLoupeNeighbors(index);
@@ -2193,14 +2302,14 @@ public class MainActivity extends Activity {
             loupeImage.setBitmapResetZoom(null);
             return;
         }
-        if (!zebraEnabled && !peakingEnabled && rotDeg == 0) {
+        if (!zebraEnabled && peakingLevel == 0 && rotDeg == 0) {
             releaseOverlayBitmap();
             releaseRotatedBitmap();
             loupeImage.setBitmapPreserveZoom(base);
             updateLoupeFaceOverlay();
             return;
         }
-        final boolean usePeaking = peakingEnabled;
+        final int reqPeakingLevel = peakingLevel;
         final boolean useZebra = zebraEnabled;
         fullResExecutor.execute(() -> {
             if (loupeLoadSeq.get() != expectedSeq) return;
@@ -2217,16 +2326,18 @@ public class MainActivity extends Activity {
                 }
             }
 
-            if (usePeaking || useZebra) {
-                Bitmap overlay = usePeaking
-                        ? FocusPeakingHelper.createFocusPeakingPreview(source)
+            if (reqPeakingLevel > 0 || useZebra) {
+                Bitmap overlay = reqPeakingLevel > 0
+                        ? FocusPeakingHelper.createFocusPeakingPreview(source, reqPeakingLevel)
                         : HistogramView.createClippingPreview(source);
                 if (rotatedTemp != null && !rotatedTemp.isRecycled()) {
                     rotatedTemp.recycle();
                 }
                 if (overlay == null) return;
                 runOnUiThread(() -> {
-                    boolean stillActive = usePeaking ? peakingEnabled : zebraEnabled;
+                    boolean stillActive = reqPeakingLevel > 0
+                            ? (peakingLevel == reqPeakingLevel)
+                            : zebraEnabled;
                     if (loupeLoadSeq.get() != expectedSeq || !stillActive || isFinishing() || isDestroyed()) {
                         overlay.recycle();
                         return;
@@ -2802,14 +2913,14 @@ public class MainActivity extends Activity {
                     toggleLoupeSmartZoom();
                     return true;
                 case KeyEvent.KEYCODE_F:
-                    peakingEnabled = !peakingEnabled;
-                    if (peakingEnabled) zebraEnabled = false;
-                    updateLoupeToolButtons();
-                    applyLoupeDisplayBitmap(loupeLoadSeq.get());
+                    cycleFocusPeaking();
+                    return true;
+                case KeyEvent.KEYCODE_V:
+                    toggleFullRes1to1();
                     return true;
                 case KeyEvent.KEYCODE_O:
                     zebraEnabled = !zebraEnabled;
-                    if (zebraEnabled) peakingEnabled = false;
+                    if (zebraEnabled) peakingLevel = 0;
                     updateLoupeToolButtons();
                     applyLoupeDisplayBitmap(loupeLoadSeq.get());
                     return true;
@@ -3044,7 +3155,8 @@ public class MainActivity extends Activity {
                 + "【鍵盤快捷鍵 — 大圖對焦】\n"
                 + "• ← / →（或 A / D）：上下張（放大時 A/D 平移）\n"
                 + "• Z：切換 1.0x ↔ 2.5x（多人合照輪流跳看每個人眼），+ / - 細調，R 重設\n"
-                + "• F：開關對焦峰值（綠邊）   • O：開關過曝斑馬紋\n"
+                + "• F：對焦峰值（關 → 標準 → 高靈敏）   • O：過曝斑馬紋\n"
+                + "• V：切換 1:1 原尺寸驗焦（最高 8192px）\n"
                 + "• B：黑白構圖預覽   • [ / ]：向左 / 向右旋轉 90°\n"
                 + "• W A S D / 方向鍵（含 Shift+左右）：放大後平移\n"
                 + "• Space / P：勾選入 LR   • X：標記淘汰   • U：取消標記\n"

@@ -2,7 +2,9 @@ package com.cr3bridge.app;
 
 import android.content.ContentResolver;
 import android.graphics.Bitmap;
+import android.graphics.PointF;
 import android.graphics.Rect;
+import android.util.Log;
 
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
@@ -10,6 +12,7 @@ import com.google.mlkit.vision.face.Face;
 import com.google.mlkit.vision.face.FaceDetection;
 import com.google.mlkit.vision.face.FaceDetector;
 import com.google.mlkit.vision.face.FaceDetectorOptions;
+import com.google.mlkit.vision.face.FaceLandmark;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,16 +25,79 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Offline multi-threaded Smart Culling engine powered by bundled Google ML Kit Face Detection
+ * Offline multi-threaded Smart Culling & on-demand Loupe eye-detection engine powered by
+ * bundled Google ML Kit Face Detection (ACCURATE + FAST fallback, real eye landmarks)
  * + pure-Java Tenengrad sharpness, exposure clipping, and dHash burst grouping.
  */
 public final class SmartCuller {
+
+    private static final String TAG = "SmartCuller";
+    private static final int DETECT_MAX_DIM = 1280;
+    private static final float MIN_FACE_SIZE = 0.025f;
 
     public interface ProgressListener {
         void onProgress(int completed, int total, String fileName);
     }
 
     private SmartCuller() {
+    }
+
+    private static FaceDetector buildDetector(int performanceMode) {
+        FaceDetectorOptions opts = new FaceDetectorOptions.Builder()
+                .setPerformanceMode(performanceMode)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                .setMinFaceSize(MIN_FACE_SIZE)
+                .build();
+        return FaceDetection.getClient(opts);
+    }
+
+    /**
+     * Runs immediate on-demand ML Kit face & eye-landmark detection on an existing Loupe bitmap.
+     * Never recycles the source bitmap. Returns normalized FaceBoxes sorted largest-first.
+     */
+    public static List<SmartCullMetrics.FaceBox> detectFacesOnBitmap(Bitmap src) {
+        if (src == null || src.isRecycled()) return new ArrayList<>();
+        int sw = src.getWidth();
+        int sh = src.getHeight();
+        if (sw < 16 || sh < 16) return new ArrayList<>();
+
+        Bitmap work = src;
+        boolean ownsWork = false;
+        if (Math.max(sw, sh) > DETECT_MAX_DIM) {
+            float scale = (float) DETECT_MAX_DIM / Math.max(sw, sh);
+            int nw = Math.max(16, Math.round(sw * scale));
+            int nh = Math.max(16, Math.round(sh * scale));
+            work = Bitmap.createScaledBitmap(src, nw, nh, true);
+            ownsWork = (work != src);
+        }
+
+        FaceDetector accurate = buildDetector(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE);
+        FaceDetector fast = null;
+        try {
+            InputImage image = InputImage.fromBitmap(work, 0);
+            List<Face> faces = Tasks.await(accurate.process(image));
+            if (faces == null || faces.isEmpty()) {
+                fast = buildDetector(FaceDetectorOptions.PERFORMANCE_MODE_FAST);
+                faces = Tasks.await(fast.process(image));
+            }
+            if (faces == null || faces.isEmpty()) {
+                return new ArrayList<>();
+            }
+            SmartCullMetrics.PhotoAnalysis tmp = new SmartCullMetrics.PhotoAnalysis();
+            List<SmartCullMetrics.FaceMetric> metrics = extractFaceMetrics(faces, null, 0, 0);
+            SmartCullMetrics.populateFaceMetrics(tmp, metrics, work.getWidth(), work.getHeight());
+            return tmp.primaryFaces != null ? tmp.primaryFaces : new ArrayList<>();
+        } catch (Exception e) {
+            Log.w(TAG, "On-demand face detection failed", e);
+            return new ArrayList<>();
+        } finally {
+            accurate.close();
+            if (fast != null) fast.close();
+            if (ownsWork && work != null && !work.isRecycled()) {
+                work.recycle();
+            }
+        }
     }
 
     public static SmartCullMetrics.CullSummary analyzeFolder(
@@ -58,20 +124,16 @@ public final class SmartCuller {
 
         for (int w = 0; w < workerCount; w++) {
             tasks.add(() -> {
-                FaceDetectorOptions opts = new FaceDetectorOptions.Builder()
-                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                        .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-                        .setMinFaceSize(0.06f)
-                        .build();
-                FaceDetector detector = FaceDetection.getClient(opts);
+                FaceDetector accurate = buildDetector(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE);
+                FaceDetector fast = buildDetector(FaceDetectorOptions.PERFORMANCE_MODE_FAST);
                 try {
                     while (!cancelled.get()) {
                         int idx = nextIndex.getAndIncrement();
                         if (idx >= total) break;
 
                         Cr3Item item = items.get(idx);
-                        SmartCullMetrics.PhotoAnalysis analysis = analyzeSingleItem(resolver, item, idx, detector);
+                        SmartCullMetrics.PhotoAnalysis analysis = analyzeSingleItem(
+                                resolver, item, idx, accurate, fast);
                         results[idx] = analysis;
 
                         int done = doneCount.incrementAndGet();
@@ -80,7 +142,8 @@ public final class SmartCuller {
                         }
                     }
                 } finally {
-                    detector.close();
+                    accurate.close();
+                    fast.close();
                 }
                 return null;
             });
@@ -111,13 +174,14 @@ public final class SmartCuller {
             ContentResolver resolver,
             Cr3Item item,
             int index,
-            FaceDetector detector) {
+            FaceDetector accurateDetector,
+            FaceDetector fastDetector) {
 
         SmartCullMetrics.PhotoAnalysis out = new SmartCullMetrics.PhotoAnalysis();
         out.index = index;
 
         Cr3BitmapDecoder.DecodedPreview preview = Cr3BitmapDecoder.decodePreviewForKind(
-                resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 768);
+                resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, false, DETECT_MAX_DIM);
 
         if (preview != null && preview.metadata != null) {
             item.metadata = preview.metadata;
@@ -156,36 +220,68 @@ public final class SmartCuller {
             out.meanLuma = exp[2];
             out.stdLuma = exp[3];
 
-            List<Face> faces = Tasks.await(detector.process(InputImage.fromBitmap(bmp, 0)));
+            InputImage image = InputImage.fromBitmap(bmp, 0);
+            List<Face> faces = Tasks.await(accurateDetector.process(image));
+            if (faces == null || faces.isEmpty()) {
+                faces = Tasks.await(fastDetector.process(image));
+            }
             if (faces != null && !faces.isEmpty()) {
-                List<SmartCullMetrics.FaceMetric> metrics = new ArrayList<>(faces.size());
-                for (Face face : faces) {
-                    Rect box = face.getBoundingBox();
-                    Float leftEye = face.getLeftEyeOpenProbability();
-                    Float rightEye = face.getRightEyeOpenProbability();
-                    float eyeOpen = -1f;
-                    if (leftEye != null && rightEye != null) {
-                        eyeOpen = Math.min(leftEye, rightEye);
-                    } else if (leftEye != null) {
-                        eyeOpen = leftEye;
-                    } else if (rightEye != null) {
-                        eyeOpen = rightEye;
-                    }
-                    Float smileObj = face.getSmilingProbability();
-                    float smile = smileObj != null ? smileObj : -1f;
-
-                    SmartCullMetrics.FaceMetric fm = new SmartCullMetrics.FaceMetric(
-                            box.left, box.top, box.right, box.bottom, eyeOpen, smile);
-                    fm.faceSharpness = SmartCullMetrics.computeBoxSharpness(
-                            luma, w, h, box.left, box.top, box.right, box.bottom, true);
-                    metrics.add(fm);
-                }
+                List<SmartCullMetrics.FaceMetric> metrics = extractFaceMetrics(faces, luma, w, h);
                 SmartCullMetrics.populateFaceMetrics(out, metrics, w, h);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "Analysis failed for " + item.displayName, e);
         } finally {
             bmp.recycle();
         }
         return out;
+    }
+
+    private static List<SmartCullMetrics.FaceMetric> extractFaceMetrics(
+            List<Face> faces, int[] luma, int w, int h) {
+        List<SmartCullMetrics.FaceMetric> metrics = new ArrayList<>(faces.size());
+        for (Face face : faces) {
+            Rect box = face.getBoundingBox();
+            Float leftEyeProb = face.getLeftEyeOpenProbability();
+            Float rightEyeProb = face.getRightEyeOpenProbability();
+            float eyeOpen = -1f;
+            if (leftEyeProb != null && rightEyeProb != null) {
+                eyeOpen = Math.min(leftEyeProb, rightEyeProb);
+            } else if (leftEyeProb != null) {
+                eyeOpen = leftEyeProb;
+            } else if (rightEyeProb != null) {
+                eyeOpen = rightEyeProb;
+            }
+            Float smileObj = face.getSmilingProbability();
+            float smile = smileObj != null ? smileObj : -1f;
+
+            FaceLandmark leftLm = face.getLandmark(FaceLandmark.LEFT_EYE);
+            FaceLandmark rightLm = face.getLandmark(FaceLandmark.RIGHT_EYE);
+            float eyeX = -1f;
+            float eyeY = -1f;
+            if (leftLm != null && rightLm != null) {
+                PointF lp = leftLm.getPosition();
+                PointF rp = rightLm.getPosition();
+                eyeX = (lp.x + rp.x) * 0.5f;
+                eyeY = (lp.y + rp.y) * 0.5f;
+            } else if (leftLm != null) {
+                PointF lp = leftLm.getPosition();
+                eyeX = lp.x;
+                eyeY = lp.y;
+            } else if (rightLm != null) {
+                PointF rp = rightLm.getPosition();
+                eyeX = rp.x;
+                eyeY = rp.y;
+            }
+
+            SmartCullMetrics.FaceMetric fm = new SmartCullMetrics.FaceMetric(
+                    box.left, box.top, box.right, box.bottom, eyeX, eyeY, eyeOpen, smile);
+            if (luma != null && w > 0 && h > 0) {
+                fm.faceSharpness = SmartCullMetrics.computeBoxSharpness(
+                        luma, w, h, box.left, box.top, box.right, box.bottom, true);
+            }
+            metrics.add(fm);
+        }
+        return metrics;
     }
 }

@@ -1,8 +1,14 @@
-# RawBridge（RAW 挑片橋接）v4.0
+# RawBridge（RAW 挑片橋接）v4.1
 
 專為 **Android 平板（小米平板 / HyperOS）** 打造的全品牌相機 RAW 超高速挑片、離線 AI 智慧分析、無損匯出 JPG 與 Adobe Lightroom Mobile 直傳工具。
 
 （保留原 `applicationId = com.cr3bridge.app`，既有裝置可直接覆蓋升級並保留 SQLite 評分與 AI 紀錄。）
+
+## v4.1 對焦與人臉辨識大修正
+- **真正相機級 Laplacian 對焦峰值**：改用 5 點二階微分 Laplacian（最高 `3600px` 原圖直算、取消強制 4.5% 配額、加入 4 鄰域連續性抗高 ISO 雜訊），失焦照片不再假亮綠邊；`F` 鍵支援 **關 → 標準 → 高靈敏** 切換。
+- **1:1 原尺寸驗焦（`V` 鍵）**：大圖新增「1:1 原圖」切換，最高解碼至 `8192px`（Canon R7 完整 `6960×4640`），放大上限提升至 `10.0x`，右上角即時顯示真實解碼像素尺寸。
+- **ML Kit 人眼關鍵點與即時偵測強化**：改抓真實 `LEFT_EYE`/`RIGHT_EYE` 關鍵點（畫出十字準星）、升級至 `1280px` + `minFaceSize=0.025f` + `FAST` 側臉/遠臉備援；大圖按 `Z` 或開「人臉框」時，若該張還沒跑過 AI 會**即時單張偵測**並自動存回 SQLite。
+- **ProGuard/R8 保護強化**：補齊 `mlkit_vision_face`、`mlkit_common`、`ComponentRegistrar` 保留規則，避免 R8 影響離線模型載入。
 
 ## 支援格式（全品牌 RAW）
 - **Canon**：`.CR3`、`.CR2`

@@ -38,15 +38,24 @@ public final class SmartCullMetrics {
         public final int top;
         public final int right;
         public final int bottom;
+        public final float eyeX;        // -1f if unavailable (landmark-free fallback)
+        public final float eyeY;
         public final float eyeOpenProb; // -1f if unknown (e.g., side profile)
         public final float smileProb;   // -1f if unknown
         public double faceSharpness;
 
         public FaceMetric(int left, int top, int right, int bottom, float eyeOpenProb, float smileProb) {
+            this(left, top, right, bottom, -1f, -1f, eyeOpenProb, smileProb);
+        }
+
+        public FaceMetric(int left, int top, int right, int bottom,
+                          float eyeX, float eyeY, float eyeOpenProb, float smileProb) {
             this.left = left;
             this.top = top;
             this.right = right;
             this.bottom = bottom;
+            this.eyeX = eyeX;
+            this.eyeY = eyeY;
             this.eyeOpenProb = eyeOpenProb;
             this.smileProb = smileProb;
         }
@@ -283,7 +292,7 @@ public final class SmartCullMetrics {
         List<FaceMetric> primary = new ArrayList<>();
         for (FaceMetric f : faces) {
             long area = f.area();
-            if (area >= maxFaceArea * 0.12 && area >= frameArea * 0.0035) {
+            if (area >= maxFaceArea * 0.06 && area >= frameArea * 0.0010) {
                 primary.add(f);
             }
         }
@@ -319,8 +328,12 @@ public final class SmartCullMetrics {
                 float t = (float) clamp01(f.top / fh);
                 float r = (float) clamp01(f.right / fw);
                 float b = (float) clamp01(f.bottom / fh);
-                float ex = (float) clamp01(((f.left + f.right) * 0.5f) / fw);
-                float ey = (float) clamp01((f.top + (f.bottom - f.top) * 0.38f) / fh);
+                float ex = (f.eyeX >= 0f && f.eyeY >= 0f)
+                        ? (float) clamp01(f.eyeX / fw)
+                        : (float) clamp01(((f.left + f.right) * 0.5f) / fw);
+                float ey = (f.eyeX >= 0f && f.eyeY >= 0f)
+                        ? (float) clamp01(f.eyeY / fh)
+                        : (float) clamp01((f.top + (f.bottom - f.top) * 0.38f) / fh);
                 out.primaryFaces.add(new FaceBox(l, t, r, b, ex, ey, f.eyeOpenProb));
             }
             sharpSum += f.faceSharpness;

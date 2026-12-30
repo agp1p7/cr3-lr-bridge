@@ -47,7 +47,7 @@ public class ZoomableImageView extends ImageView {
 
     private float minScale = 1.0f;
     private float currentScale = 1.0f;
-    private static final float MAX_ZOOM_MULT = 6.0f;
+    private static final float MAX_ZOOM_MULT = 10.0f;
     private static final int SPECIAL_MOUSE_BUTTONS =
             MotionEvent.BUTTON_SECONDARY
                     | MotionEvent.BUTTON_TERTIARY
@@ -143,6 +143,13 @@ public class ZoomableImageView extends ImageView {
             faceStrokePaint.setColor(color);
             faceRectTmp.set(l, t, r, b);
             canvas.drawRoundRect(faceRectTmp, radius, radius, faceStrokePaint);
+
+            // Crisp eye-target crosshair at exact eye landmark point
+            float ex = imgRect.left + fb.eyeX * imgRect.width();
+            float ey = imgRect.top + fb.eyeY * imgRect.height();
+            float cr = 6f * d;
+            canvas.drawLine(ex - cr, ey, ex + cr, ey, faceStrokePaint);
+            canvas.drawLine(ex, ey - cr, ex, ey + cr, faceStrokePaint);
 
             String label;
             if (fb.eyeOpenProb >= 0f) {

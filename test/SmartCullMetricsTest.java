@@ -184,6 +184,16 @@ public final class SmartCullMetricsTest {
                 "no-face coordinates must reset to -1f");
         assertTrue(noFace.primaryFaces != null && noFace.primaryFaces.isEmpty(),
                 "no-face primaryFaces must be empty");
+
+        // Explicit eye landmarks must override bbox estimate
+        SmartCullMetrics.PhotoAnalysis lmFace = new SmartCullMetrics.PhotoAnalysis();
+        List<SmartCullMetrics.FaceMetric> lmList = new ArrayList<>();
+        lmList.add(new SmartCullMetrics.FaceMetric(200, 100, 400, 300, 285f, 164f, 0.96f, 0.5f));
+        SmartCullMetrics.populateFaceMetrics(lmFace, lmList, 1000, 800);
+        assertTrue(Math.abs(lmFace.primaryFaces.get(0).eyeX - 0.285f) < 0.002f,
+                "explicit eyeX landmark preserved");
+        assertTrue(Math.abs(lmFace.primaryFaces.get(0).eyeY - 0.205f) < 0.002f,
+                "explicit eyeY landmark preserved");
     }
 
     private static void assertTrue(boolean cond, String msg) {

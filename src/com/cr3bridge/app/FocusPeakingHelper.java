@@ -10,15 +10,23 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * Generates an adaptive Sobel edge-energy focus peaking overlay (neon green highlights
- * on the sharpest in-focus contours) using stride-2 adaptive thresholding and parallel
- * multi-core band processing without recycling the source bitmap.
+ * True optical Laplacian (2nd-derivative) focus peaking overlay.
+ * - No downscaling up to 3600px so slight misfocus is never hidden.
+ * - Zero forced percentage quota: truly out-of-focus photos stay clean (no fake green edges).
+ * - 4-neighbor continuity check suppresses isolated high-ISO sensor noise.
+ * - 2 sensitivity levels: LEVEL_STANDARD (1) and LEVEL_HIGH (2).
  */
 public final class FocusPeakingHelper {
 
-    private static final int MAX_DIM = 1600;
-    private static final int MIN_MAG_FLOOR = 120;
-    private static final double TOP_EDGE_FRACTION = 0.045;
+    public static final int LEVEL_STANDARD = 1;
+    public static final int LEVEL_HIGH = 2;
+
+    private static final int MAX_DIM = 3600;
+    private static final int STD_LAP_THRESH = 64;
+    private static final int STD_NEIGHBOR_THRESH = 38;
+    private static final int HIGH_LAP_THRESH = 42;
+    private static final int HIGH_NEIGHBOR_THRESH = 24;
+
     private static final int NUM_WORKERS = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors()));
     private static final ExecutorService COMPUTE_POOL = Executors.newFixedThreadPool(NUM_WORKERS, r -> {
         Thread t = new Thread(r, "FocusPeaking");
@@ -30,6 +38,10 @@ public final class FocusPeakingHelper {
     }
 
     public static Bitmap createFocusPeakingPreview(Bitmap src) {
+        return createFocusPeakingPreview(src, LEVEL_STANDARD);
+    }
+
+    public static Bitmap createFocusPeakingPreview(Bitmap src, int level) {
         if (src == null || src.isRecycled()) return null;
         int srcW = src.getWidth();
         int srcH = src.getHeight();
@@ -62,104 +74,98 @@ public final class FocusPeakingHelper {
         work.getPixels(pixels, 0, w, 0, 0, w, h);
 
         final int[] luma = new int[total];
-        for (int i = 0; i < total; i++) {
-            int c = pixels[i];
-            int r = (c >> 16) & 0xFF;
-            int g = (c >> 8) & 0xFF;
-            int b = c & 0xFF;
-            luma[i] = (r * 77 + g * 150 + b * 29) >> 8;
-        }
-
-        // First pass: stride-2 L1 Sobel magnitude histogram (4x faster adaptive threshold)
-        int[] hist = new int[256];
-        int sampleCount = 0;
-        for (int y = 1; y < h - 1; y += 2) {
-            int row = y * w;
-            int rowUp = row - w;
-            int rowDn = row + w;
-            for (int x = 1; x < w - 1; x += 2) {
-                int tl = luma[rowUp + x - 1];
-                int tc = luma[rowUp + x];
-                int tr = luma[rowUp + x + 1];
-                int ml = luma[row + x - 1];
-                int mr = luma[row + x + 1];
-                int bl = luma[rowDn + x - 1];
-                int bc = luma[rowDn + x];
-                int br = luma[rowDn + x + 1];
-
-                int gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
-                int gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-                int mag = (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy);
-                int bin = mag >> 2;
-                if (bin > 255) bin = 255;
-                hist[bin]++;
-                sampleCount++;
-            }
-        }
-
-        int targetCount = Math.max(1, (int) Math.round(sampleCount * TOP_EDGE_FRACTION));
-        int acc = 0;
-        int thresholdBin = 255;
-        for (int b = 255; b >= 0; b--) {
-            acc += hist[b];
-            if (acc >= targetCount) {
-                thresholdBin = b;
-                break;
-            }
-        }
-        final int threshold = Math.max(MIN_MAG_FLOOR, thresholdBin << 2);
-
-        // Second pass: parallel band processing across disjoint pixel rows
-        int interiorRows = h - 2;
-        int workers = Math.min(NUM_WORKERS, Math.max(1, interiorRows / 64));
-        if (workers <= 1) {
-            applyPeakingBand(pixels, luma, w, 1, h - 1, threshold);
-        } else {
-            List<Future<?>> futures = new ArrayList<>(workers);
-            int band = (interiorRows + workers - 1) / workers;
-            for (int i = 0; i < workers; i++) {
-                final int yStart = 1 + i * band;
-                final int yEnd = Math.min(h - 1, yStart + band);
-                if (yStart >= yEnd) break;
-                futures.add(COMPUTE_POOL.submit(() -> applyPeakingBand(pixels, luma, w, yStart, yEnd, threshold)));
-            }
-            for (Future<?> f : futures) {
-                try {
-                    f.get();
-                } catch (Exception ignored) {
+        runBands(0, h, (yStart, yEnd) -> {
+            for (int y = yStart; y < yEnd; y++) {
+                int row = y * w;
+                for (int x = 0; x < w; x++) {
+                    int c = pixels[row + x];
+                    int r = (c >> 16) & 0xFF;
+                    int g = (c >> 8) & 0xFF;
+                    int b = c & 0xFF;
+                    luma[row + x] = (r * 77 + g * 150 + b * 29) >> 8;
                 }
             }
-        }
+        });
+
+        // Pass 1: 5-point Laplacian magnitude (stored as unsigned byte, scaled >> 1, max 255)
+        final int lapThresh = (level == LEVEL_HIGH) ? HIGH_LAP_THRESH : STD_LAP_THRESH;
+        final int neighborThresh = (level == LEVEL_HIGH) ? HIGH_NEIGHBOR_THRESH : STD_NEIGHBOR_THRESH;
+        final byte[] lapMap = new byte[total];
+
+        runBands(1, h - 1, (yStart, yEnd) -> {
+            for (int y = yStart; y < yEnd; y++) {
+                int row = y * w;
+                int rowUp = row - w;
+                int rowDn = row + w;
+                for (int x = 1; x < w - 1; x++) {
+                    int c = luma[row + x];
+                    int lap = (c << 2) - luma[rowUp + x] - luma[rowDn + x] - luma[row + x - 1] - luma[row + x + 1];
+                    if (lap < 0) lap = -lap;
+                    int scaled = lap >> 1;
+                    lapMap[row + x] = (byte) (scaled > 255 ? 255 : scaled);
+                }
+            }
+        });
+
+        final int scaledLapThresh = lapThresh >> 1;
+        final int scaledNeighborThresh = neighborThresh >> 1;
+
+        // Pass 2: Highlight only pixels exceeding absolute threshold AND supported by a sharp neighbor
+        runBands(1, h - 1, (yStart, yEnd) -> {
+            for (int y = yStart; y < yEnd; y++) {
+                int row = y * w;
+                int rowUp = row - w;
+                int rowDn = row + w;
+                for (int x = 1; x < w - 1; x++) {
+                    int v = lapMap[row + x] & 0xFF;
+                    if (v >= scaledLapThresh) {
+                        int nUp = lapMap[rowUp + x] & 0xFF;
+                        int nDn = lapMap[rowDn + x] & 0xFF;
+                        int nLt = lapMap[row + x - 1] & 0xFF;
+                        int nRt = lapMap[row + x + 1] & 0xFF;
+                        if (nUp >= scaledNeighborThresh
+                                || nDn >= scaledNeighborThresh
+                                || nLt >= scaledNeighborThresh
+                                || nRt >= scaledNeighborThresh) {
+                            int c = pixels[row + x];
+                            int nr = (((c >> 16) & 0xFF) + 0x22 * 4) / 5;
+                            int ng = (((c >> 8) & 0xFF) + 0xFF * 4) / 5;
+                            int nb = ((c & 0xFF) + 0x66 * 4) / 5;
+                            pixels[row + x] = Color.argb(255, nr, ng, nb);
+                        }
+                    }
+                }
+            }
+        });
 
         work.setPixels(pixels, 0, w, 0, 0, w, h);
         return work;
     }
 
-    private static void applyPeakingBand(int[] pixels, int[] luma, int w, int yStart, int yEnd, int threshold) {
-        for (int y = yStart; y < yEnd; y++) {
-            int row = y * w;
-            int rowUp = row - w;
-            int rowDn = row + w;
-            for (int x = 1; x < w - 1; x++) {
-                int tl = luma[rowUp + x - 1];
-                int tc = luma[rowUp + x];
-                int tr = luma[rowUp + x + 1];
-                int ml = luma[row + x - 1];
-                int mr = luma[row + x + 1];
-                int bl = luma[rowDn + x - 1];
-                int bc = luma[rowDn + x];
-                int br = luma[rowDn + x + 1];
+    private interface BandTask {
+        void run(int yStart, int yEnd);
+    }
 
-                int gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
-                int gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-                int mag = (gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy);
-                if (mag >= threshold) {
-                    int c = pixels[row + x];
-                    int nr = (((c >> 16) & 0xFF) + 0x22 * 4) / 5;
-                    int ng = (((c >> 8) & 0xFF) + 0xFF * 4) / 5;
-                    int nb = ((c & 0xFF) + 0x66 * 4) / 5;
-                    pixels[row + x] = Color.argb(255, nr, ng, nb);
-                }
+    private static void runBands(int startRow, int endRow, BandTask task) {
+        int rows = endRow - startRow;
+        if (rows <= 0) return;
+        int workers = Math.min(NUM_WORKERS, Math.max(1, rows / 96));
+        if (workers <= 1) {
+            task.run(startRow, endRow);
+            return;
+        }
+        List<Future<?>> futures = new ArrayList<>(workers);
+        int band = (rows + workers - 1) / workers;
+        for (int i = 0; i < workers; i++) {
+            final int y0 = startRow + i * band;
+            final int y1 = Math.min(endRow, y0 + band);
+            if (y0 >= y1) break;
+            futures.add(COMPUTE_POOL.submit(() -> task.run(y0, y1)));
+        }
+        for (Future<?> f : futures) {
+            try {
+                f.get();
+            } catch (Exception ignored) {
             }
         }
     }
