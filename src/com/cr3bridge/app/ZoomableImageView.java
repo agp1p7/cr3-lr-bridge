@@ -2,7 +2,10 @@ package com.cr3bridge.app;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -13,6 +16,9 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.widget.ImageView;
+
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Pinch-to-zoom, mouse-wheel zoom, right/middle/side-button mouse actions,
@@ -59,6 +65,15 @@ public class ZoomableImageView extends ImageView {
     private int pendingMouseButton = 0;
     private long lastWheelNavTimeMs = 0L;
 
+    // Optional AI face-box overlay
+    private List<SmartCullMetrics.FaceBox> faceBoxes;
+    private boolean showFaceBoxes = false;
+    private int highlightedFaceIndex = -1;
+    private final Paint faceStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint faceTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint faceBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF faceRectTmp = new RectF();
+
     public ZoomableImageView(Context context) {
         super(context);
         init(context);
@@ -78,6 +93,73 @@ public class ZoomableImageView extends ImageView {
         super.setScaleType(ScaleType.MATRIX);
         scaleDetector = new ScaleGestureDetector(context, new ScaleListener());
         gestureDetector = new GestureDetector(context, new GestureListener());
+
+        float d = context.getResources().getDisplayMetrics().density;
+        faceStrokePaint.setStyle(Paint.Style.STROKE);
+        faceStrokePaint.setStrokeWidth(Math.max(2f, 2.0f * d));
+        faceTextPaint.setColor(Color.parseColor("#FFF0EAE0"));
+        faceTextPaint.setTextSize(11f * d);
+        faceTextPaint.setFakeBoldText(true);
+        faceBgPaint.setStyle(Paint.Style.FILL);
+        faceBgPaint.setColor(Color.parseColor("#BF171513"));
+    }
+
+    public void setFaceOverlay(List<SmartCullMetrics.FaceBox> faces, boolean visible, int highlightedIndex) {
+        this.faceBoxes = faces;
+        this.showFaceBoxes = visible;
+        this.highlightedFaceIndex = highlightedIndex;
+        invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (!showFaceBoxes || faceBoxes == null || faceBoxes.isEmpty()) return;
+        RectF imgRect = getDisplayRect();
+        if (imgRect == null || imgRect.width() <= 0 || imgRect.height() <= 0) return;
+
+        float d = getResources().getDisplayMetrics().density;
+        float radius = 6f * d;
+        float padX = 5f * d;
+        float padY = 2f * d;
+        float textH = faceTextPaint.getTextSize();
+
+        for (int i = 0; i < faceBoxes.size(); i++) {
+            SmartCullMetrics.FaceBox fb = faceBoxes.get(i);
+            float l = imgRect.left + fb.left * imgRect.width();
+            float t = imgRect.top + fb.top * imgRect.height();
+            float r = imgRect.left + fb.right * imgRect.width();
+            float b = imgRect.top + fb.bottom * imgRect.height();
+            if (r - l < 4f || b - t < 4f) continue;
+
+            int color;
+            if (fb.eyeOpenProb >= 0f && fb.eyeOpenProb < 0.35f) {
+                color = Color.parseColor("#FFC85A4A");
+            } else if (i == highlightedFaceIndex) {
+                color = Color.parseColor("#FFE8B778");
+            } else {
+                color = Color.parseColor("#CC8AA889");
+            }
+            faceStrokePaint.setColor(color);
+            faceRectTmp.set(l, t, r, b);
+            canvas.drawRoundRect(faceRectTmp, radius, radius, faceStrokePaint);
+
+            String label;
+            if (fb.eyeOpenProb >= 0f) {
+                label = fb.eyeOpenProb < 0.35f
+                        ? ("#" + (i + 1) + " 閉眼")
+                        : String.format(Locale.US, "#%d %d%%", i + 1, Math.round(fb.eyeOpenProb * 100f));
+            } else {
+                label = "#" + (i + 1);
+            }
+            float tw = faceTextPaint.measureText(label);
+            float lblTop = Math.max(4f, t - textH - padY * 2f - 2f);
+            float lblLeft = Math.max(4f, l);
+            faceRectTmp.set(lblLeft, lblTop, lblLeft + tw + padX * 2f, lblTop + textH + padY * 2f);
+            canvas.drawRoundRect(faceRectTmp, 4f * d, 4f * d, faceBgPaint);
+            faceTextPaint.setColor(color);
+            canvas.drawText(label, lblLeft + padX, lblTop + textH + padY * 0.4f, faceTextPaint);
+        }
     }
 
     public void setOnInteractionListener(OnInteractionListener listener) {
@@ -208,29 +290,34 @@ public class ZoomableImageView extends ImageView {
         toggleQuickZoom(0.5f, 0.5f);
     }
 
-    public void toggleQuickZoom(float normX, float normY) {
+    public void zoomToNormalizedPoint(float targetRelZoom, float normX, float normY) {
         if (minScale <= 0f || getDrawable() == null) return;
         int vw = getWidth();
         int vh = getHeight();
         if (vw <= 0 || vh <= 0) return;
 
+        float cx = Math.max(0f, Math.min(1f, normX));
+        float cy = Math.max(0f, Math.min(1f, normY));
+        fitToCenter();
+        float targetRel = Math.max(1.0f, Math.min(MAX_ZOOM_MULT, targetRelZoom));
+        matrix.postScale(targetRel, targetRel, vw * 0.5f, vh * 0.5f);
+        currentScale = minScale * targetRel;
+        RectF newRect = getDisplayRect();
+        if (newRect != null) {
+            float desiredX = newRect.left + cx * newRect.width();
+            float desiredY = newRect.top + cy * newRect.height();
+            matrix.postTranslate(vw * 0.5f - desiredX, vh * 0.5f - desiredY);
+        }
+        clampTranslation();
+        setImageMatrix(matrix);
+        notifyZoom();
+        emitTransformSync();
+    }
+
+    public void toggleQuickZoom(float normX, float normY) {
+        if (minScale <= 0f || getDrawable() == null) return;
         if (getRelativeZoom() < 1.8f) {
-            float cx = Math.max(0f, Math.min(1f, normX));
-            float cy = Math.max(0f, Math.min(1f, normY));
-            fitToCenter();
-            float targetRel = Math.min(MAX_ZOOM_MULT, 2.5f);
-            matrix.postScale(targetRel, targetRel, vw * 0.5f, vh * 0.5f);
-            currentScale = minScale * targetRel;
-            RectF newRect = getDisplayRect();
-            if (newRect != null) {
-                float desiredX = newRect.left + cx * newRect.width();
-                float desiredY = newRect.top + cy * newRect.height();
-                matrix.postTranslate(vw * 0.5f - desiredX, vh * 0.5f - desiredY);
-            }
-            clampTranslation();
-            setImageMatrix(matrix);
-            notifyZoom();
-            emitTransformSync();
+            zoomToNormalizedPoint(2.5f, normX, normY);
         } else {
             resetZoom();
         }

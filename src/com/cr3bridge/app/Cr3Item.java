@@ -27,6 +27,8 @@ public final class Cr3Item {
 
     public int rating = 0; // 0..5
     public boolean selected = false;
+    public boolean rejected = false;
+    public int userRotationDeg = 0; // 0, 90, 180, 270 clockwise
     public boolean sentToLr = false;
     public boolean exportedJpg = false;
 

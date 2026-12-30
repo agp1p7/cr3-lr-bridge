@@ -8,6 +8,9 @@ import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -26,7 +29,10 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.BaseAdapter;
 import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -44,6 +50,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -59,7 +66,7 @@ public class MainActivity extends Activity {
     private static final int REQ_OPEN_TREE = 1001;
 
     private enum FilterMode {
-        ALL, SELECTED, STAR_1, STAR_3, STAR_5, UNSENT, SMART_PICK, SMART_FLAG
+        ALL, SELECTED, STAR_1, STAR_3, STAR_5, UNSENT, SMART_PICK, SMART_FLAG, REJECTED
     }
 
     private RatingStore store;
@@ -87,10 +94,20 @@ public class MainActivity extends Activity {
     private boolean showHistogram = false;
     private boolean zebraEnabled = false;
     private boolean peakingEnabled = false;
+    private boolean bwPreviewEnabled = false;
+    private boolean showFaceBoxes = false;
+    private boolean showFilmstrip = true;
+    private boolean hideRejected = false;
     private boolean burstStacking = false;
     private boolean pairRawJpg = true;
     private boolean isShiftDown = false;
     private int lastSelectedGridIndex = -1;
+    private int loupeFaceCycleIndex = -1;
+    private int facetFormat = 0; // 0=all, 1=RAW only, 2=JPG/HIF only
+    private int facetSent = 0;   // 0=all, 1=unsent only, 2=sent only
+    private String facetCamera = "";
+    private String facetLens = "";
+    private ColorMatrixColorFilter bwColorFilter;
     private RatingStore.MouseSideAction mouseSideAction = RatingStore.MouseSideAction.PREV_NEXT;
 
     // Active send queue
@@ -109,8 +126,8 @@ public class MainActivity extends Activity {
     private TextView btnClearSelection;
     private TextView btnOpenFolder;
     private TextView btnSendLr;
-    private TextView chipAll, chipSelected, chipStar1, chipStar3, chipStar5, chipUnsent, chipSmartPick, chipSmartFlag;
-    private TextView chipBurstStack, chipPairRawJpg;
+    private TextView chipAll, chipSelected, chipStar1, chipStar3, chipStar5, chipUnsent, chipSmartPick, chipSmartFlag, chipRejected;
+    private TextView chipHideRejected, chipFacetFilter, chipBurstStack, chipPairRawJpg;
     private TextView tvStatsSummary;
     private GridView gridPhotos;
     private View emptyState;
@@ -131,6 +148,7 @@ public class MainActivity extends Activity {
     private TextView tvLoupeSubtitle;
     private TextView tvLoupeResBadge;
     private TextView btnLoupeZoomReset;
+    private TextView btnLoupeReject;
     private TextView btnLoupeSelect;
     private TextView btnLoupePrev;
     private TextView btnLoupeNext;
@@ -143,8 +161,14 @@ public class MainActivity extends Activity {
     private TextView btnLoupeHistogram;
     private TextView btnLoupeZebra;
     private TextView btnLoupePeaking;
+    private TextView btnLoupeFaces;
+    private TextView btnLoupeRotate;
+    private TextView btnLoupeBw;
+    private TextView btnLoupeFilmstrip;
     private TextView btnLoupeAutoAdv;
     private HistogramView loupeHistogram;
+    private HorizontalScrollView loupeFilmstripScroll;
+    private LinearLayout loupeFilmstripContainer;
 
     // Views - A/B Compare Overlay
     private View compareOverlay;
@@ -179,6 +203,7 @@ public class MainActivity extends Activity {
     private boolean compareSyncZoom = true;
     private boolean hudVisible = true;
     private Bitmap currentLoupeBitmap = null;
+    private Bitmap currentRotatedBitmap = null;
     private Bitmap currentOverlayBitmap = null;
     private final AtomicInteger loupeLoadSeq = new AtomicInteger(0);
     private final AtomicInteger scanSeq = new AtomicInteger(0);
@@ -197,9 +222,16 @@ public class MainActivity extends Activity {
         sortField = store.getSortField();
         autoAdvance = store.isAutoAdvance();
         showHistogram = store.isShowHistogram();
+        showFaceBoxes = store.isShowFaceBoxes();
+        showFilmstrip = store.isShowFilmstrip();
+        hideRejected = store.isHideRejected();
         burstStacking = store.isBurstStacking();
         pairRawJpg = store.isPairRawJpg();
         mouseSideAction = store.getMouseSideAction();
+
+        ColorMatrix bwMatrix = new ColorMatrix();
+        bwMatrix.setSaturation(0f);
+        bwColorFilter = new ColorMatrixColorFilter(bwMatrix);
 
         long maxMemKb = Runtime.getRuntime().maxMemory() / 1024L;
         int thumbCacheKb = (int) Math.min(192 * 1024L, maxMemKb / 5L);
@@ -318,6 +350,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         releaseOverlayBitmap();
+        releaseRotatedBitmap();
         if (thumbExecutor != null) thumbExecutor.shutdownNow();
         if (fullResExecutor != null) fullResExecutor.shutdownNow();
         if (preloadExecutor != null) preloadExecutor.shutdownNow();
@@ -343,6 +376,9 @@ public class MainActivity extends Activity {
         chipUnsent = findViewById(R.id.chipUnsent);
         chipSmartPick = findViewById(R.id.chipSmartPick);
         chipSmartFlag = findViewById(R.id.chipSmartFlag);
+        chipRejected = findViewById(R.id.chipRejected);
+        chipHideRejected = findViewById(R.id.chipHideRejected);
+        chipFacetFilter = findViewById(R.id.chipFacetFilter);
         chipBurstStack = findViewById(R.id.chipBurstStack);
         chipPairRawJpg = findViewById(R.id.chipPairRawJpg);
         tvStatsSummary = findViewById(R.id.tvStatsSummary);
@@ -366,6 +402,7 @@ public class MainActivity extends Activity {
         tvLoupeSubtitle = findViewById(R.id.tvLoupeSubtitle);
         tvLoupeResBadge = findViewById(R.id.tvLoupeResBadge);
         btnLoupeZoomReset = findViewById(R.id.btnLoupeZoomReset);
+        btnLoupeReject = findViewById(R.id.btnLoupeReject);
         btnLoupeSelect = findViewById(R.id.btnLoupeSelect);
         btnLoupePrev = findViewById(R.id.btnLoupePrev);
         btnLoupeNext = findViewById(R.id.btnLoupeNext);
@@ -377,8 +414,14 @@ public class MainActivity extends Activity {
         btnLoupeHistogram = findViewById(R.id.btnLoupeHistogram);
         btnLoupeZebra = findViewById(R.id.btnLoupeZebra);
         btnLoupePeaking = findViewById(R.id.btnLoupePeaking);
+        btnLoupeFaces = findViewById(R.id.btnLoupeFaces);
+        btnLoupeRotate = findViewById(R.id.btnLoupeRotate);
+        btnLoupeBw = findViewById(R.id.btnLoupeBw);
+        btnLoupeFilmstrip = findViewById(R.id.btnLoupeFilmstrip);
         btnLoupeAutoAdv = findViewById(R.id.btnLoupeAutoAdv);
         loupeHistogram = findViewById(R.id.loupeHistogram);
+        loupeFilmstripScroll = findViewById(R.id.loupeFilmstripScroll);
+        loupeFilmstripContainer = findViewById(R.id.loupeFilmstripContainer);
 
         compareOverlay = findViewById(R.id.compareOverlay);
         btnCompareClose = findViewById(R.id.btnCompareClose);
@@ -468,6 +511,26 @@ public class MainActivity extends Activity {
             updateLoupeToolButtons();
             applyLoupeDisplayBitmap(loupeLoadSeq.get());
         });
+        btnLoupeFaces.setOnClickListener(v -> {
+            showFaceBoxes = !showFaceBoxes;
+            store.setShowFaceBoxes(showFaceBoxes);
+            updateLoupeToolButtons();
+            updateLoupeFaceOverlay();
+        });
+        btnLoupeRotate.setOnClickListener(v -> rotateCurrentLoupeItem(90));
+        btnLoupeBw.setOnClickListener(v -> {
+            bwPreviewEnabled = !bwPreviewEnabled;
+            loupeImage.setColorFilter(bwPreviewEnabled ? bwColorFilter : null);
+            updateLoupeToolButtons();
+        });
+        btnLoupeFilmstrip.setOnClickListener(v -> {
+            showFilmstrip = !showFilmstrip;
+            store.setShowFilmstrip(showFilmstrip);
+            updateLoupeToolButtons();
+            if (showFilmstrip && isLoupeOpen()) {
+                refreshLoupeFilmstrip();
+            }
+        });
         btnLoupeAutoAdv.setOnClickListener(v -> {
             autoAdvance = !autoAdvance;
             store.setAutoAdvance(autoAdvance);
@@ -483,6 +546,13 @@ public class MainActivity extends Activity {
         chipUnsent.setOnClickListener(v -> setFilterMode(FilterMode.UNSENT));
         chipSmartPick.setOnClickListener(v -> setFilterMode(FilterMode.SMART_PICK));
         chipSmartFlag.setOnClickListener(v -> setFilterMode(FilterMode.SMART_FLAG));
+        chipRejected.setOnClickListener(v -> setFilterMode(FilterMode.REJECTED));
+        chipHideRejected.setOnClickListener(v -> {
+            hideRejected = !hideRejected;
+            store.setHideRejected(hideRejected);
+            applyFilter();
+        });
+        chipFacetFilter.setOnClickListener(v -> showFacetFilterDialog());
         chipBurstStack.setOnClickListener(v -> toggleBurstStacking());
         chipPairRawJpg.setOnClickListener(v -> togglePairRawJpg());
 
@@ -499,8 +569,13 @@ public class MainActivity extends Activity {
         btnLoupeBack.setOnClickListener(v -> closeLoupe());
         btnLoupePrev.setOnClickListener(v -> stepLoupe(-1));
         btnLoupeNext.setOnClickListener(v -> stepLoupe(1));
-        btnLoupeZoomReset.setOnClickListener(v -> loupeImage.resetZoom());
+        btnLoupeZoomReset.setOnClickListener(v -> {
+            loupeFaceCycleIndex = -1;
+            loupeImage.resetZoom();
+            updateLoupeFaceOverlay();
+        });
 
+        btnLoupeReject.setOnClickListener(v -> toggleCurrentLoupeReject(false));
         btnLoupeSelect.setOnClickListener(v -> toggleCurrentLoupeSelection(false));
 
         for (int i = 0; i <= 5; i++) {
@@ -633,10 +708,12 @@ public class MainActivity extends Activity {
         Cr3Item item = getCurrentLoupeItem();
         if (item == null) return;
         item.selected = !item.selected;
+        if (item.selected) item.rejected = false;
         store.saveSelected(item);
         refreshLoupeHud();
         updateFilterAndCounters();
         gridAdapter.notifyDataSetChanged();
+        if (showFilmstrip && isLoupeOpen()) refreshLoupeFilmstrip();
         if (showToast) {
             Toast.makeText(this,
                     item.selected ? "已選入 LR：" + item.displayName : "已取消選取",
@@ -645,6 +722,51 @@ public class MainActivity extends Activity {
         if (autoAdvance && item.selected && currentLoupeIndex + 1 < filteredItems.size()) {
             stepLoupe(1);
         }
+    }
+
+    private void toggleCurrentLoupeReject(boolean showToast) {
+        Cr3Item item = getCurrentLoupeItem();
+        if (item == null) return;
+        item.rejected = !item.rejected;
+        if (item.rejected) item.selected = false;
+        store.saveRejected(item);
+        refreshLoupeHud();
+        updateFilterAndCounters();
+        if (!updateVisibleGridItem(currentLoupeIndex)) gridAdapter.notifyDataSetChanged();
+        if (showFilmstrip && isLoupeOpen()) refreshLoupeFilmstrip();
+        if (showToast) {
+            Toast.makeText(this,
+                    item.rejected ? "✕ 已標記淘汰：" + item.displayName : "已取消淘汰標記",
+                    Toast.LENGTH_SHORT).show();
+        }
+        if (autoAdvance && item.rejected && currentLoupeIndex + 1 < filteredItems.size()) {
+            stepLoupe(1);
+        }
+    }
+
+    private void toggleItemRejected(Cr3Item item, int idx) {
+        if (item == null) return;
+        item.rejected = !item.rejected;
+        if (item.rejected) item.selected = false;
+        store.saveRejected(item);
+        updateFilterAndCounters();
+        if (idx >= 0 && !updateVisibleGridItem(idx)) {
+            gridAdapter.notifyDataSetChanged();
+        }
+        if (isLoupeOpen()) refreshLoupeHud();
+        if (isCompareOpen()) refreshCompareHeaders();
+    }
+
+    private void rotateCurrentLoupeItem(int deltaDeg) {
+        Cr3Item item = getCurrentLoupeItem();
+        if (item == null) return;
+        item.userRotationDeg = ((item.userRotationDeg + deltaDeg) % 360 + 360) % 360;
+        store.saveUserRotation(item);
+        loupeFaceCycleIndex = -1;
+        applyLoupeDisplayBitmap(loupeLoadSeq.get());
+        Toast.makeText(this,
+                item.userRotationDeg == 0 ? "已恢復原始方向" : ("已旋轉至 " + item.userRotationDeg + "°"),
+                Toast.LENGTH_SHORT).show();
     }
 
     private void handleMouseSideButton(boolean isForward) {
@@ -786,6 +908,26 @@ public class MainActivity extends Activity {
     private void toggleLoupeSmartZoom() {
         Cr3Item item = getCurrentLoupeItem();
         if (item != null && item.smartAnalysis != null
+                && item.smartAnalysis.primaryFaces != null
+                && !item.smartAnalysis.primaryFaces.isEmpty()) {
+            List<SmartCullMetrics.FaceBox> faces = item.smartAnalysis.primaryFaces;
+            int nextIdx = loupeFaceCycleIndex + 1;
+            if (nextIdx >= faces.size()) {
+                loupeFaceCycleIndex = -1;
+                loupeImage.resetZoom();
+                updateLoupeFaceOverlay();
+                return;
+            }
+            loupeFaceCycleIndex = nextIdx;
+            SmartCullMetrics.FaceBox fb = faces.get(nextIdx);
+            loupeImage.zoomToNormalizedPoint(2.5f, fb.eyeX, fb.eyeY);
+            updateLoupeFaceOverlay();
+            if (faces.size() > 1) {
+                Toast.makeText(this, "人臉 " + (nextIdx + 1) + "/" + faces.size(), Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (item != null && item.smartAnalysis != null
                 && item.smartAnalysis.primaryFaceCenterX >= 0f
                 && item.smartAnalysis.primaryFaceCenterY >= 0f) {
             loupeImage.toggleQuickZoom(
@@ -794,6 +936,157 @@ public class MainActivity extends Activity {
         } else {
             loupeImage.toggleQuickZoom();
         }
+    }
+
+    private void updateLoupeFaceOverlay() {
+        Cr3Item item = getCurrentLoupeItem();
+        List<SmartCullMetrics.FaceBox> faces = (item != null && item.smartAnalysis != null)
+                ? item.smartAnalysis.primaryFaces
+                : null;
+        boolean visible = showFaceBoxes && item != null && item.userRotationDeg == 0 && !zebraEnabled && !peakingEnabled;
+        loupeImage.setFaceOverlay(faces, visible, loupeFaceCycleIndex);
+    }
+
+    private boolean hasActiveFacetFilter() {
+        return facetFormat != 0 || facetSent != 0
+                || !facetCamera.isEmpty() || !facetLens.isEmpty();
+    }
+
+    private void showFacetFilterDialog() {
+        TreeSet<String> cameras = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        TreeSet<String> lenses = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (Cr3Item it : allItems) {
+            if (it.metadata != null) {
+                if (it.metadata.cameraModel != null && !it.metadata.cameraModel.trim().isEmpty()) {
+                    cameras.add(it.metadata.cameraModel.trim());
+                }
+                if (it.metadata.lensModel != null && !it.metadata.lensModel.trim().isEmpty()) {
+                    lenses.add(it.metadata.lensModel.trim());
+                }
+            }
+        }
+
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(getColor(R.color.vinyl_charcoal));
+        int pad = Math.round(18 * d);
+        root.setPadding(pad, pad, pad, Math.round(8 * d));
+
+        TextView lblFmt = new TextView(this);
+        lblFmt.setText("檔案格式");
+        lblFmt.setTextColor(getColor(R.color.warm_sand));
+        lblFmt.setTextSize(12f);
+        root.addView(lblFmt);
+
+        RadioGroup rgFmt = new RadioGroup(this);
+        rgFmt.setOrientation(LinearLayout.HORIZONTAL);
+        String[] fmtLabels = new String[]{"全部", "僅 RAW", "僅 JPG/HIF"};
+        for (int i = 0; i < fmtLabels.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setTag(i);
+            rb.setText(fmtLabels[i]);
+            rb.setTextColor(getColor(R.color.ivory_text));
+            rgFmt.addView(rb);
+            if (i == facetFormat) rb.setChecked(true);
+        }
+        root.addView(rgFmt);
+
+        TextView lblSent = new TextView(this);
+        lblSent.setText("Lightroom 送出狀態");
+        lblSent.setTextColor(getColor(R.color.warm_sand));
+        lblSent.setTextSize(12f);
+        LinearLayout.LayoutParams lpTop = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpTop.topMargin = Math.round(12 * d);
+        root.addView(lblSent, lpTop);
+
+        RadioGroup rgSent = new RadioGroup(this);
+        rgSent.setOrientation(LinearLayout.HORIZONTAL);
+        String[] sentLabels = new String[]{"全部", "僅未送出", "僅已送出"};
+        for (int i = 0; i < sentLabels.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setTag(i);
+            rb.setText(sentLabels[i]);
+            rb.setTextColor(getColor(R.color.ivory_text));
+            rgSent.addView(rb);
+            if (i == facetSent) rb.setChecked(true);
+        }
+        root.addView(rgSent);
+
+        final List<String> camOpts = new ArrayList<>();
+        camOpts.add("全部機身");
+        camOpts.addAll(cameras);
+        final int[] chosenCam = new int[]{Math.max(0, camOpts.indexOf(facetCamera))};
+        final TextView btnCam = new TextView(this);
+        btnCam.setBackgroundResource(R.drawable.bg_btn_secondary);
+        btnCam.setTextColor(getColor(R.color.ivory_text));
+        btnCam.setGravity(Gravity.CENTER_VERTICAL);
+        btnCam.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        btnCam.setText("機身：" + (chosenCam[0] == 0 ? "全部機身" : camOpts.get(chosenCam[0])));
+        LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpBtn.topMargin = Math.round(12 * d);
+        btnCam.setOnClickListener(v -> {
+            String[] arr = camOpts.toArray(new String[0]);
+            new AlertDialog.Builder(this)
+                    .setTitle("選擇機身")
+                    .setSingleChoiceItems(arr, chosenCam[0], (dlg, w) -> {
+                        chosenCam[0] = w;
+                        btnCam.setText("機身：" + arr[w]);
+                        dlg.dismiss();
+                    }).show();
+        });
+        root.addView(btnCam, lpBtn);
+
+        final List<String> lensOpts = new ArrayList<>();
+        lensOpts.add("全部鏡頭");
+        lensOpts.addAll(lenses);
+        final int[] chosenLens = new int[]{Math.max(0, lensOpts.indexOf(facetLens))};
+        final TextView btnLens = new TextView(this);
+        btnLens.setBackgroundResource(R.drawable.bg_btn_secondary);
+        btnLens.setTextColor(getColor(R.color.ivory_text));
+        btnLens.setGravity(Gravity.CENTER_VERTICAL);
+        btnLens.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        btnLens.setText("鏡頭：" + (chosenLens[0] == 0 ? "全部鏡頭" : lensOpts.get(chosenLens[0])));
+        LinearLayout.LayoutParams lpBtn2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpBtn2.topMargin = Math.round(8 * d);
+        btnLens.setOnClickListener(v -> {
+            String[] arr = lensOpts.toArray(new String[0]);
+            new AlertDialog.Builder(this)
+                    .setTitle("選擇鏡頭")
+                    .setSingleChoiceItems(arr, chosenLens[0], (dlg, w) -> {
+                        chosenLens[0] = w;
+                        btnLens.setText("鏡頭：" + arr[w]);
+                        dlg.dismiss();
+                    }).show();
+        });
+        root.addView(btnLens, lpBtn2);
+
+        new AlertDialog.Builder(this)
+                .setTitle("進階複選篩選")
+                .setView(root)
+                .setNeutralButton("重設", (d1, w) -> {
+                    facetFormat = 0;
+                    facetSent = 0;
+                    facetCamera = "";
+                    facetLens = "";
+                    applyFilter();
+                })
+                .setNegativeButton("取消", null)
+                .setPositiveButton("套用", (d1, w) -> {
+                    View fChecked = rgFmt.findViewById(rgFmt.getCheckedRadioButtonId());
+                    facetFormat = (fChecked != null && fChecked.getTag() instanceof Integer) ? (Integer) fChecked.getTag() : 0;
+                    View sChecked = rgSent.findViewById(rgSent.getCheckedRadioButtonId());
+                    facetSent = (sChecked != null && sChecked.getTag() instanceof Integer) ? (Integer) sChecked.getTag() : 0;
+                    facetCamera = chosenCam[0] > 0 ? camOpts.get(chosenCam[0]) : "";
+                    facetLens = chosenLens[0] > 0 ? lensOpts.get(chosenLens[0]) : "";
+                    applyFilter();
+                })
+                .show();
     }
 
     private void toggleCompareSmartZoom(boolean isA) {
@@ -955,9 +1248,15 @@ public class MainActivity extends Activity {
         setChipStyle(btnLoupeHistogram, showHistogram);
         setChipStyle(btnLoupeZebra, zebraEnabled);
         setChipStyle(btnLoupePeaking, peakingEnabled);
+        setChipStyle(btnLoupeFaces, showFaceBoxes);
+        setChipStyle(btnLoupeBw, bwPreviewEnabled);
+        setChipStyle(btnLoupeFilmstrip, showFilmstrip);
         setChipStyle(btnLoupeAutoAdv, autoAdvance);
         btnLoupeAutoAdv.setText(autoAdvance ? "自動跳下張：開" : "自動跳下張");
         loupeHistogram.setVisibility(showHistogram && hudVisible && isLoupeOpen() ? View.VISIBLE : View.GONE);
+        if (loupeFilmstripScroll != null) {
+            loupeFilmstripScroll.setVisibility(showFilmstrip && hudVisible && isLoupeOpen() ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void setFilterMode(FilterMode mode) {
@@ -1287,9 +1586,26 @@ public class MainActivity extends Activity {
     }
 
     private boolean matchesFilter(Cr3Item item, FilterMode mode) {
+        if (hideRejected && mode != FilterMode.REJECTED && item.rejected) {
+            return false;
+        }
+        if (facetFormat == 1 && !item.isRawKind()) return false;
+        if (facetFormat == 2 && item.isRawKind()) return false;
+        if (facetSent == 1 && item.sentToLr) return false;
+        if (facetSent == 2 && !item.sentToLr) return false;
+        if (!facetCamera.isEmpty()) {
+            String cm = item.metadata != null && item.metadata.cameraModel != null ? item.metadata.cameraModel.trim() : "";
+            if (!facetCamera.equalsIgnoreCase(cm)) return false;
+        }
+        if (!facetLens.isEmpty()) {
+            String lm = item.metadata != null && item.metadata.lensModel != null ? item.metadata.lensModel.trim() : "";
+            if (!facetLens.equalsIgnoreCase(lm)) return false;
+        }
         switch (mode) {
             case SELECTED:
                 return item.selected;
+            case REJECTED:
+                return item.rejected;
             case STAR_1:
                 return item.rating >= 1;
             case STAR_3:
@@ -1310,7 +1626,7 @@ public class MainActivity extends Activity {
 
     private void updateFilterAndCounters() {
         int total = allItems.size();
-        int sel = 0, s1 = 0, s3 = 0, s5 = 0, unsent = 0, smartPick = 0, smartFlag = 0;
+        int sel = 0, rej = 0, s1 = 0, s3 = 0, s5 = 0, unsent = 0, smartPick = 0, smartFlag = 0;
         long selBytes = 0L;
 
         for (Cr3Item item : allItems) {
@@ -1318,6 +1634,7 @@ public class MainActivity extends Activity {
                 sel++;
                 selBytes += item.fileSize;
             }
+            if (item.rejected) rej++;
             if (item.rating >= 1) s1++;
             if (item.rating >= 3) s3++;
             if (item.rating == 5) s5++;
@@ -1334,6 +1651,7 @@ public class MainActivity extends Activity {
         chipUnsent.setText("未送出 (" + unsent + ")");
         chipSmartPick.setText("✨ 推薦 (" + smartPick + ")");
         chipSmartFlag.setText("⚠ 閉眼/失焦 (" + smartFlag + ")");
+        chipRejected.setText("✕ 淘汰 (" + rej + ")");
 
         setChipStyle(chipAll, filterMode == FilterMode.ALL);
         setChipStyle(chipSelected, filterMode == FilterMode.SELECTED);
@@ -1343,6 +1661,12 @@ public class MainActivity extends Activity {
         setChipStyle(chipUnsent, filterMode == FilterMode.UNSENT);
         setChipStyle(chipSmartPick, filterMode == FilterMode.SMART_PICK);
         setChipStyle(chipSmartFlag, filterMode == FilterMode.SMART_FLAG);
+        setChipStyle(chipRejected, filterMode == FilterMode.REJECTED);
+        setChipStyle(chipHideRejected, hideRejected);
+        chipHideRejected.setText(hideRejected ? "隱藏淘汰：開" : "隱藏淘汰");
+        boolean facetActive = hasActiveFacetFilter();
+        setChipStyle(chipFacetFilter, facetActive);
+        chipFacetFilter.setText(facetActive ? "進階篩選：開" : "進階篩選");
         setChipStyle(chipBurstStack, burstStacking);
         setChipStyle(chipPairRawJpg, pairRawJpg);
         chipBurstStack.setText(burstStacking ? "📚 連拍折疊：開" : "📚 連拍折疊");
@@ -1509,12 +1833,15 @@ public class MainActivity extends Activity {
         if (index < 0 || index >= filteredItems.size()) return;
         currentLoupeIndex = index;
         focusedGridIndex = index;
+        loupeFaceCycleIndex = -1;
         hudVisible = true;
         loupeTopHud.setVisibility(View.VISIBLE);
         loupeBottomHud.setVisibility(View.VISIBLE);
         btnLoupePrev.setVisibility(View.VISIBLE);
         btnLoupeNext.setVisibility(View.VISIBLE);
         loupeHistogram.setVisibility(showHistogram ? View.VISIBLE : View.GONE);
+        loupeFilmstripScroll.setVisibility(showFilmstrip ? View.VISIBLE : View.GONE);
+        loupeImage.setColorFilter(bwPreviewEnabled ? bwColorFilter : null);
         loupeOverlay.setVisibility(View.VISIBLE);
         loadLoupePhoto(index);
     }
@@ -1524,9 +1851,13 @@ public class MainActivity extends Activity {
         loupeLoadSeq.incrementAndGet();
         loupeOverlay.setVisibility(View.GONE);
         loupeHistogram.setVisibility(View.GONE);
+        loupeFilmstripScroll.setVisibility(View.GONE);
+        loupeImage.setFaceOverlay(null, false, -1);
         loupeImage.setImageBitmap(null);
         currentLoupeBitmap = null;
         releaseOverlayBitmap();
+        releaseRotatedBitmap();
+        loupeFaceCycleIndex = -1;
         currentLoupeIndex = -1;
         if (syncIdx >= 0 && syncIdx < filteredItems.size()) {
             focusedGridIndex = syncIdx;
@@ -1540,6 +1871,13 @@ public class MainActivity extends Activity {
             currentOverlayBitmap.recycle();
         }
         currentOverlayBitmap = null;
+    }
+
+    private void releaseRotatedBitmap() {
+        if (currentRotatedBitmap != null && !currentRotatedBitmap.isRecycled()) {
+            currentRotatedBitmap.recycle();
+        }
+        currentRotatedBitmap = null;
     }
 
     private void stepLoupe(int delta) {
@@ -1567,6 +1905,92 @@ public class MainActivity extends Activity {
         btnLoupePrev.setVisibility(vis);
         btnLoupeNext.setVisibility(vis);
         loupeHistogram.setVisibility(hudVisible && showHistogram ? View.VISIBLE : View.GONE);
+        if (loupeFilmstripScroll != null) {
+            loupeFilmstripScroll.setVisibility(hudVisible && showFilmstrip ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void refreshLoupeFilmstrip() {
+        if (!showFilmstrip || loupeFilmstripContainer == null || currentLoupeIndex < 0 || filteredItems.isEmpty()) {
+            return;
+        }
+        loupeFilmstripContainer.removeAllViews();
+        float d = getResources().getDisplayMetrics().density;
+        int itemW = Math.round(68 * d);
+        int itemH = Math.round(46 * d);
+        int gap = Math.round(6 * d);
+        int pad = Math.round(2 * d);
+        int start = Math.max(0, currentLoupeIndex - 12);
+        int end = Math.min(filteredItems.size() - 1, currentLoupeIndex + 12);
+        View activeView = null;
+
+        for (int i = start; i <= end; i++) {
+            final int idx = i;
+            Cr3Item it = filteredItems.get(i);
+            boolean isCur = (i == currentLoupeIndex);
+
+            FrameLayout cell = new FrameLayout(this);
+            cell.setBackgroundResource(isCur ? R.drawable.bg_card_focused : R.drawable.bg_card);
+            cell.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(itemW, itemH);
+            lp.setMarginEnd(gap);
+
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setAlpha(it.rejected ? 0.35f : 1.0f);
+            String key = it.safUri.toString();
+            Bitmap cached = thumbCache.get(key);
+            if (cached != null && !cached.isRecycled()) {
+                iv.setImageBitmap(cached);
+            } else {
+                iv.setBackgroundColor(getColor(R.color.vinyl_elevated));
+                final String pKey = it.getPersistKey();
+                thumbExecutor.execute(() -> {
+                    Bitmap diskBmp = diskThumbCache.get(pKey);
+                    if (diskBmp != null) {
+                        thumbCache.put(key, diskBmp);
+                        runOnUiThread(() -> {
+                            if (isLoupeOpen() && !isFinishing() && !isDestroyed()) {
+                                iv.setImageBitmap(diskBmp);
+                            }
+                        });
+                    }
+                });
+            }
+            cell.addView(iv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            if (it.selected || it.rejected) {
+                View dot = new View(this);
+                int ds = Math.round(7 * d);
+                dot.setBackgroundResource(it.rejected ? R.drawable.bg_badge_smart_warn : R.drawable.bg_badge_check);
+                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(ds, ds);
+                dlp.gravity = Gravity.TOP | Gravity.END;
+                dlp.topMargin = Math.round(3 * d);
+                dlp.rightMargin = Math.round(3 * d);
+                cell.addView(dot, dlp);
+            }
+
+            cell.setOnClickListener(v -> {
+                if (idx != currentLoupeIndex) {
+                    lastLoupeStepDir = idx > currentLoupeIndex ? 1 : -1;
+                    currentLoupeIndex = idx;
+                    focusedGridIndex = idx;
+                    loadLoupePhoto(idx);
+                }
+            });
+
+            loupeFilmstripContainer.addView(cell, lp);
+            if (isCur) activeView = cell;
+        }
+
+        if (activeView != null) {
+            final View target = activeView;
+            loupeFilmstripScroll.post(() -> {
+                int scrollX = target.getLeft() - (loupeFilmstripScroll.getWidth() - target.getWidth()) / 2;
+                loupeFilmstripScroll.smoothScrollTo(Math.max(0, scrollX), 0);
+            });
+        }
     }
 
     private void setLoupeItemRating(int starValue) {
@@ -1603,6 +2027,16 @@ public class MainActivity extends Activity {
                 + (item.hasPairedJpg() ? " · +JPG" : "")
                 + (item.exportedJpg ? " · 已存 JPG" : "")
                 + (item.sentToLr ? " · 已送過 LR" : ""));
+
+        if (item.rejected) {
+            btnLoupeReject.setBackgroundResource(R.drawable.bg_badge_smart_warn);
+            btnLoupeReject.setTextColor(getColor(R.color.terracotta_red));
+            btnLoupeReject.setText("✕ 已淘汰");
+        } else {
+            btnLoupeReject.setBackgroundResource(R.drawable.bg_btn_secondary);
+            btnLoupeReject.setTextColor(getColor(R.color.terracotta_red));
+            btnLoupeReject.setText("✕ 淘汰");
+        }
 
         if (item.selected) {
             btnLoupeSelect.setBackgroundResource(R.drawable.bg_btn_primary);
@@ -1645,9 +2079,12 @@ public class MainActivity extends Activity {
         Cr3Item item = getCurrentLoupeItem();
         if (item == null) return;
 
+        loupeFaceCycleIndex = -1;
         final int seq = loupeLoadSeq.incrementAndGet();
         final String uriKey = item.safUri.toString();
         refreshLoupeHud();
+        updateLoupeFaceOverlay();
+        if (showFilmstrip) refreshLoupeFilmstrip();
         btnLoupeZoomReset.setText("1.0x");
 
         Bitmap cachedFull = loupeCache.get(uriKey);
@@ -1667,6 +2104,7 @@ public class MainActivity extends Activity {
         Bitmap cachedThumb = thumbCache.get(uriKey);
         currentLoupeBitmap = cachedThumb;
         releaseOverlayBitmap();
+        releaseRotatedBitmap();
         loupeImage.setBitmapResetZoom(cachedThumb);
         if (showHistogram) loupeHistogram.setBitmap(cachedThumb);
 
@@ -1686,8 +2124,9 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
                             currentLoupeBitmap = preview.bitmap;
-                            if (!zebraEnabled && !peakingEnabled) {
+                            if (!zebraEnabled && !peakingEnabled && item.userRotationDeg == 0) {
                                 releaseOverlayBitmap();
+                                releaseRotatedBitmap();
                                 loupeImage.setBitmapResetZoom(preview.bitmap);
                             } else {
                                 applyLoupeDisplayBitmap(seq);
@@ -1697,6 +2136,7 @@ public class MainActivity extends Activity {
                             tvLoupeResBadge.setTextColor(getColor(
                                     preview.isFullRes ? R.color.sage_played : R.color.warm_amber));
                             refreshLoupeHud();
+                            updateLoupeFaceOverlay();
                         }
                     });
                 }
@@ -1713,8 +2153,9 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
                             currentLoupeBitmap = full.bitmap;
-                            if (!zebraEnabled && !peakingEnabled) {
+                            if (!zebraEnabled && !peakingEnabled && item.userRotationDeg == 0) {
                                 releaseOverlayBitmap();
+                                releaseRotatedBitmap();
                                 loupeImage.setBitmapPreserveZoom(full.bitmap);
                             } else {
                                 applyLoupeDisplayBitmap(seq);
@@ -1723,6 +2164,7 @@ public class MainActivity extends Activity {
                             tvLoupeResBadge.setText("高畫質對焦");
                             tvLoupeResBadge.setTextColor(getColor(R.color.sage_played));
                             refreshLoupeHud();
+                            updateLoupeFaceOverlay();
                         }
                     });
                     preloadLoupeNeighbors(index);
@@ -1745,35 +2187,71 @@ public class MainActivity extends Activity {
 
     private void applyLoupeDisplayBitmap(final int expectedSeq) {
         final Bitmap base = currentLoupeBitmap;
+        final Cr3Item item = getCurrentLoupeItem();
+        final int rotDeg = item != null ? item.userRotationDeg : 0;
         if (base == null || base.isRecycled()) {
             loupeImage.setBitmapResetZoom(null);
             return;
         }
-        if (!zebraEnabled && !peakingEnabled) {
+        if (!zebraEnabled && !peakingEnabled && rotDeg == 0) {
             releaseOverlayBitmap();
+            releaseRotatedBitmap();
             loupeImage.setBitmapPreserveZoom(base);
+            updateLoupeFaceOverlay();
             return;
         }
         final boolean usePeaking = peakingEnabled;
+        final boolean useZebra = zebraEnabled;
         fullResExecutor.execute(() -> {
             if (loupeLoadSeq.get() != expectedSeq) return;
-            if (usePeaking && !peakingEnabled) return;
-            if (!usePeaking && !zebraEnabled) return;
-
-            Bitmap overlay = usePeaking
-                    ? FocusPeakingHelper.createFocusPeakingPreview(base)
-                    : HistogramView.createClippingPreview(base);
-            if (overlay == null) return;
-            runOnUiThread(() -> {
-                boolean stillActive = usePeaking ? peakingEnabled : zebraEnabled;
-                if (loupeLoadSeq.get() != expectedSeq || !stillActive || isFinishing() || isDestroyed()) {
-                    overlay.recycle();
-                    return;
+            Bitmap source = base;
+            Bitmap rotatedTemp = null;
+            if (rotDeg != 0) {
+                Matrix m = new Matrix();
+                m.postRotate(rotDeg);
+                rotatedTemp = Bitmap.createBitmap(base, 0, 0, base.getWidth(), base.getHeight(), m, true);
+                if (rotatedTemp != base) {
+                    source = rotatedTemp;
+                } else {
+                    rotatedTemp = null;
                 }
-                loupeImage.setBitmapPreserveZoom(overlay);
-                releaseOverlayBitmap();
-                currentOverlayBitmap = overlay;
-            });
+            }
+
+            if (usePeaking || useZebra) {
+                Bitmap overlay = usePeaking
+                        ? FocusPeakingHelper.createFocusPeakingPreview(source)
+                        : HistogramView.createClippingPreview(source);
+                if (rotatedTemp != null && !rotatedTemp.isRecycled()) {
+                    rotatedTemp.recycle();
+                }
+                if (overlay == null) return;
+                runOnUiThread(() -> {
+                    boolean stillActive = usePeaking ? peakingEnabled : zebraEnabled;
+                    if (loupeLoadSeq.get() != expectedSeq || !stillActive || isFinishing() || isDestroyed()) {
+                        overlay.recycle();
+                        return;
+                    }
+                    loupeImage.setBitmapPreserveZoom(overlay);
+                    releaseOverlayBitmap();
+                    releaseRotatedBitmap();
+                    currentOverlayBitmap = overlay;
+                    updateLoupeFaceOverlay();
+                });
+            } else {
+                final Bitmap finalRot = rotatedTemp != null ? rotatedTemp : base;
+                final boolean ownsRot = (rotatedTemp != null);
+                runOnUiThread(() -> {
+                    if (loupeLoadSeq.get() != expectedSeq || isFinishing() || isDestroyed()) {
+                        if (ownsRot && !finalRot.isRecycled()) finalRot.recycle();
+                        return;
+                    }
+                    loupeImage.setBitmapPreserveZoom(finalRot);
+                    releaseOverlayBitmap();
+                    releaseRotatedBitmap();
+                    if (ownsRot) currentRotatedBitmap = finalRot;
+                    updateLoupeFaceOverlay();
+                });
+            }
         });
     }
 
@@ -2066,6 +2544,43 @@ public class MainActivity extends Activity {
             return;
         }
 
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(getColor(R.color.vinyl_charcoal));
+        int pad = Math.round(18 * d);
+        box.setPadding(pad, pad, pad, Math.round(8 * d));
+
+        TextView desc = new TextView(this);
+        desc.setText("將匯出 " + items.size() + " 張全尺寸 JPG（3 執行緒平行，自動保留手動旋轉）");
+        desc.setTextColor(getColor(R.color.warm_sand));
+        desc.setTextSize(12f);
+        box.addView(desc);
+
+        EditText etFolder = new EditText(this);
+        etFolder.setHint("選填場次資料夾名（留空存入 Pictures/RawBridge）");
+        etFolder.setHintTextColor(getColor(R.color.muted_ash));
+        etFolder.setTextColor(getColor(R.color.ivory_text));
+        etFolder.setText(store.getLastExportFolder());
+        etFolder.setSingleLine(true);
+        LinearLayout.LayoutParams lpEt = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpEt.topMargin = Math.round(10 * d);
+        box.addView(etFolder, lpEt);
+
+        new AlertDialog.Builder(this)
+                .setTitle("匯出 JPG 到相簿")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("開始匯出", (dlg, w) -> {
+                    String sessionName = etFolder.getText() != null ? etFolder.getText().toString().trim() : "";
+                    store.setLastExportFolder(sessionName);
+                    startJpgExportWorker(items, sessionName);
+                })
+                .show();
+    }
+
+    private void startJpgExportWorker(List<Cr3Item> items, String sessionName) {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         DarkProgressHandle progress = showDarkProgressDialog(
                 "匯出全尺寸 JPG 到相簿",
@@ -2076,6 +2591,7 @@ public class MainActivity extends Activity {
             JpgExporter.ExportResult res = JpgExporter.exportItemsToGallery(
                     getApplicationContext(),
                     items,
+                    sessionName,
                     cancelled,
                     (done, total, fileName) -> runOnUiThread(() -> {
                         if (!isFinishing() && !isDestroyed()) {
@@ -2096,7 +2612,7 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                 } else if (res.failedCount == 0) {
                     Toast.makeText(MainActivity.this,
-                            "已匯出 " + res.exportedCount + " 張 JPG 到小米相簿"
+                            "已匯出 " + res.exportedCount + " 張 JPG 至 " + res.targetFolderLabel
                                     + (res.skippedCount > 0 ? "（略過 " + res.skippedCount + " 張已存在）" : ""),
                             Toast.LENGTH_LONG).show();
                 } else {
@@ -2200,6 +2716,13 @@ public class MainActivity extends Activity {
                 case KeyEvent.KEYCODE_P:
                     toggleCompareSelection(compareActiveIsA);
                     return true;
+                case KeyEvent.KEYCODE_X: {
+                    int idx = compareActiveIsA ? compareIndexA : compareIndexB;
+                    if (idx >= 0 && idx < filteredItems.size()) {
+                        toggleItemRejected(filteredItems.get(idx), idx);
+                    }
+                    return true;
+                }
                 case KeyEvent.KEYCODE_Z:
                     toggleCompareSmartZoom(compareActiveIsA);
                     return true;
@@ -2290,6 +2813,17 @@ public class MainActivity extends Activity {
                     updateLoupeToolButtons();
                     applyLoupeDisplayBitmap(loupeLoadSeq.get());
                     return true;
+                case KeyEvent.KEYCODE_B:
+                    bwPreviewEnabled = !bwPreviewEnabled;
+                    loupeImage.setColorFilter(bwPreviewEnabled ? bwColorFilter : null);
+                    updateLoupeToolButtons();
+                    return true;
+                case KeyEvent.KEYCODE_RIGHT_BRACKET:
+                    rotateCurrentLoupeItem(90);
+                    return true;
+                case KeyEvent.KEYCODE_LEFT_BRACKET:
+                    rotateCurrentLoupeItem(-90);
+                    return true;
                 case KeyEvent.KEYCODE_EQUALS:
                 case KeyEvent.KEYCODE_PLUS:
                 case KeyEvent.KEYCODE_NUMPAD_ADD:
@@ -2300,21 +2834,27 @@ public class MainActivity extends Activity {
                     loupeImage.zoomBy(1f / 1.3f, cx, cy);
                     return true;
                 case KeyEvent.KEYCODE_R:
+                    loupeFaceCycleIndex = -1;
                     loupeImage.resetZoom();
+                    updateLoupeFaceOverlay();
                     return true;
                 case KeyEvent.KEYCODE_SPACE:
                 case KeyEvent.KEYCODE_P:
                     toggleCurrentLoupeSelection(false);
                     return true;
                 case KeyEvent.KEYCODE_X:
+                    toggleCurrentLoupeReject(false);
+                    return true;
                 case KeyEvent.KEYCODE_U: {
                     Cr3Item item = getCurrentLoupeItem();
-                    if (item != null && item.selected) {
+                    if (item != null && (item.selected || item.rejected)) {
                         item.selected = false;
+                        item.rejected = false;
                         store.saveSelected(item);
                         refreshLoupeHud();
                         updateFilterAndCounters();
                         gridAdapter.notifyDataSetChanged();
+                        if (showFilmstrip) refreshLoupeFilmstrip();
                     }
                     return true;
                 }
@@ -2399,6 +2939,12 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 if (focusedGridIndex >= 0 && focusedGridIndex < filteredItems.size()) {
                     openLoupe(focusedGridIndex);
+                    return true;
+                }
+                break;
+            case KeyEvent.KEYCODE_X:
+                if (focusedGridIndex >= 0 && focusedGridIndex < filteredItems.size()) {
+                    toggleItemRejected(filteredItems.get(focusedGridIndex), focusedGridIndex);
                     return true;
                 }
                 break;
@@ -2497,10 +3043,11 @@ public class MainActivity extends Activity {
                 + "• F1 ～ F8：切換篩選（全部/已選/★1+/★3+/★5/未送/✨推薦/⚠異常）\n\n"
                 + "【鍵盤快捷鍵 — 大圖對焦】\n"
                 + "• ← / →（或 A / D）：上下張（放大時 A/D 平移）\n"
-                + "• Z：切換 1.0x ↔ 2.5x（自動對準人眼），+ / - 細調，R 重設\n"
+                + "• Z：切換 1.0x ↔ 2.5x（多人合照輪流跳看每個人眼），+ / - 細調，R 重設\n"
                 + "• F：開關對焦峰值（綠邊）   • O：開關過曝斑馬紋\n"
+                + "• B：黑白構圖預覽   • [ / ]：向左 / 向右旋轉 90°\n"
                 + "• W A S D / 方向鍵（含 Shift+左右）：放大後平移\n"
-                + "• Space / P：勾選入 LR，X / U：取消勾選\n"
+                + "• Space / P：勾選入 LR   • X：標記淘汰   • U：取消標記\n"
                 + "• 0 ～ 5：評分，I / Tab：隱藏顯示資訊列\n"
                 + "• Esc / Backspace / G：返回縮圖頁\n"
                 + "• C：A/B 並排同步對比   • N：開關自動跳下一張\n\n"
@@ -2876,7 +3423,9 @@ public class MainActivity extends Activity {
         holder.tvSelectBadge.setTextColor(getColor(
                 item.selected ? R.color.vinyl_black : R.color.ivory_text));
         holder.tvSelectBadge.setText(item.selected ? "✓" : "");
-        holder.tvSentBadge.setVisibility(item.sentToLr ? View.VISIBLE : View.GONE);
+        holder.ivThumb.setAlpha(item.rejected ? 0.35f : 1.0f);
+        holder.tvRejectBadge.setVisibility(item.rejected ? View.VISIBLE : View.GONE);
+        holder.tvSentBadge.setVisibility(!item.rejected && item.sentToLr ? View.VISIBLE : View.GONE);
 
         if (item.smartAnalysis != null && item.smartAnalysis.shortTag != null
                 && !item.smartAnalysis.shortTag.isEmpty()) {
@@ -3116,6 +3665,7 @@ public class MainActivity extends Activity {
         final View btnToggleSelect;
         final TextView tvSelectBadge;
         final TextView tvSentBadge;
+        final TextView tvRejectBadge;
         final TextView tvSmartBadge;
         final TextView tvBurstBadge;
         final TextView tvFileName;
@@ -3133,6 +3683,7 @@ public class MainActivity extends Activity {
             btnToggleSelect = root.findViewById(R.id.btnToggleSelect);
             tvSelectBadge = root.findViewById(R.id.tvSelectBadge);
             tvSentBadge = root.findViewById(R.id.tvSentBadge);
+            tvRejectBadge = root.findViewById(R.id.tvRejectBadge);
             tvSmartBadge = root.findViewById(R.id.tvSmartBadge);
             tvBurstBadge = root.findViewById(R.id.tvBurstBadge);
             tvFileName = root.findViewById(R.id.tvFileName);

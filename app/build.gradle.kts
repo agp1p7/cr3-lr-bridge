@@ -10,8 +10,8 @@ android {
         applicationId = "com.cr3bridge.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "3.2"
+        versionCode = 10
+        versionName = "4.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -264,6 +264,7 @@
                         android:id="@+id/chipSmartFlag"
                         android:layout_width="wrap_content"
                         android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
                         android:background="@drawable/bg_chip"
                         android:gravity="center"
                         android:paddingLeft="14dp"
@@ -271,13 +272,51 @@
                         android:text="⚠ 閉眼/失焦 (0)"
                         android:textColor="@color/warm_sand"
                         android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/chipRejected"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingLeft="14dp"
+                        android:paddingRight="14dp"
+                        android:text="✕ 淘汰 (0)"
+                        android:textColor="@color/terracotta_red"
+                        android:textSize="12sp" />
                 </LinearLayout>
+
+                <TextView
+                    android:id="@+id/chipHideRejected"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:text="隱藏淘汰"
+                    android:textColor="@color/warm_sand"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/chipFacetFilter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_chip"
+                    android:gravity="center"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:text="進階篩選"
+                    android:textColor="@color/warm_sand"
+                    android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/chipBurstStack"
                     android:layout_width="wrap_content"
                     android:layout_height="32dp"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_chip"
                     android:gravity="center"
                     android:paddingLeft="12dp"
@@ -566,6 +605,20 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/btnLoupeReject"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:gravity="center"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:text="✕ 淘汰"
+                    android:textColor="@color/terracotta_red"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
                     android:id="@+id/btnLoupeSelect"
                     android:layout_width="wrap_content"
                     android:layout_height="38dp"
@@ -645,6 +698,58 @@
                         android:textSize="12sp" />
 
                     <TextView
+                        android:id="@+id/btnLoupeFaces"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
+                        android:text="人臉框"
+                        android:textColor="@color/warm_sand"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnLoupeRotate"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
+                        android:text="旋轉 90°"
+                        android:textColor="@color/warm_sand"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnLoupeBw"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
+                        android:text="黑白"
+                        android:textColor="@color/warm_sand"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnLoupeFilmstrip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
+                        android:text="膠捲條"
+                        android:textColor="@color/warm_sand"
+                        android:textSize="12sp" />
+
+                    <TextView
                         android:id="@+id/btnLoupeAutoAdv"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
@@ -703,9 +808,26 @@
             android:background="@color/scrim_charcoal"
             android:orientation="vertical"
             android:paddingLeft="16dp"
-            android:paddingTop="10dp"
+            android:paddingTop="8dp"
             android:paddingRight="16dp"
-            android:paddingBottom="12dp">
+            android:paddingBottom="10dp">
+
+            <!-- Collapsible Mini Filmstrip -->
+            <HorizontalScrollView
+                android:id="@+id/loupeFilmstripScroll"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginBottom="6dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/loupeFilmstripContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
 
             <TextView
                 android:id="@+id/tvLoupeExif"

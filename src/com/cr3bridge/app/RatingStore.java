@@ -7,6 +7,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -76,14 +77,20 @@ public final class RatingStore {
     private static final String KEY_SHOW_HISTOGRAM = "show_histogram";
     private static final String KEY_BURST_STACKING = "burst_stacking";
     private static final String KEY_PAIR_RAW_JPG = "pair_raw_jpg";
+    private static final String KEY_HIDE_REJECTED = "hide_rejected";
+    private static final String KEY_SHOW_FACE_BOXES = "show_face_boxes";
+    private static final String KEY_SHOW_FILMSTRIP = "show_filmstrip";
+    private static final String KEY_LAST_EXPORT_FOLDER = "last_export_folder";
     private static final String KEY_DB_MIGRATED_V1 = "db_migrated_v1";
 
     private static final String DB_NAME = "cr3_bridge.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
     private static final String TABLE_STATE = "photo_state";
     private static final String COL_KEY = "persist_key";
     private static final String COL_RATING = "rating";
     private static final String COL_SELECTED = "selected";
+    private static final String COL_REJECTED = "rejected";
+    private static final String COL_USER_ROTATION = "user_rotation";
     private static final String COL_SENT = "sent_to_lr";
     private static final String COL_EXPORTED = "exported_jpg";
     private static final String COL_AI_JSON = "ai_json";
@@ -93,6 +100,8 @@ public final class RatingStore {
     private static final class StateRow {
         int rating;
         boolean selected;
+        boolean rejected;
+        int userRotationDeg;
         boolean sentToLr;
         boolean exportedJpg;
         String aiJson;
@@ -103,6 +112,8 @@ public final class RatingStore {
         final String persistKey;
         final int rating;
         final boolean selected;
+        final boolean rejected;
+        final int userRotationDeg;
         final boolean sentToLr;
         final boolean exportedJpg;
         final String aiJson;
@@ -113,6 +124,8 @@ public final class RatingStore {
             this.persistKey = item.getPersistKey();
             this.rating = item.rating;
             this.selected = item.selected;
+            this.rejected = item.rejected;
+            this.userRotationDeg = item.userRotationDeg;
             this.sentToLr = item.sentToLr;
             this.exportedJpg = item.exportedJpg;
             this.aiJson = item.smartAnalysis != null ? serializeAnalysis(item.smartAnalysis) : null;
@@ -152,6 +165,8 @@ public final class RatingStore {
                     + COL_KEY + " TEXT PRIMARY KEY, "
                     + COL_RATING + " INTEGER NOT NULL DEFAULT 0, "
                     + COL_SELECTED + " INTEGER NOT NULL DEFAULT 0, "
+                    + COL_REJECTED + " INTEGER NOT NULL DEFAULT 0, "
+                    + COL_USER_ROTATION + " INTEGER NOT NULL DEFAULT 0, "
                     + COL_SENT + " INTEGER NOT NULL DEFAULT 0, "
                     + COL_EXPORTED + " INTEGER NOT NULL DEFAULT 0, "
                     + COL_AI_JSON + " TEXT, "
@@ -164,6 +179,16 @@ public final class RatingStore {
             if (oldVersion < 2) {
                 try {
                     db.execSQL("ALTER TABLE " + TABLE_STATE + " ADD COLUMN " + COL_META_JSON + " TEXT");
+                } catch (Exception ignored) {
+                }
+            }
+            if (oldVersion < 3) {
+                try {
+                    db.execSQL("ALTER TABLE " + TABLE_STATE + " ADD COLUMN " + COL_REJECTED + " INTEGER NOT NULL DEFAULT 0");
+                } catch (Exception ignored) {
+                }
+                try {
+                    db.execSQL("ALTER TABLE " + TABLE_STATE + " ADD COLUMN " + COL_USER_ROTATION + " INTEGER NOT NULL DEFAULT 0");
                 } catch (Exception ignored) {
                 }
             }
@@ -271,22 +296,27 @@ public final class RatingStore {
     public void loadItemState(Cr3Item item) {
         if (item == null) return;
         SQLiteDatabase db = dbHelper.getReadableDatabase();
-        String[] cols = new String[]{COL_RATING, COL_SELECTED, COL_SENT, COL_EXPORTED, COL_AI_JSON, COL_META_JSON};
+        String[] cols = new String[]{
+                COL_RATING, COL_SELECTED, COL_REJECTED, COL_USER_ROTATION,
+                COL_SENT, COL_EXPORTED, COL_AI_JSON, COL_META_JSON
+        };
         try (Cursor c = db.query(TABLE_STATE, cols, COL_KEY + " = ?",
                 new String[]{item.getPersistKey()}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 item.rating = c.getInt(0);
                 item.selected = c.getInt(1) != 0;
-                item.sentToLr = c.getInt(2) != 0;
-                item.exportedJpg = c.getInt(3) != 0;
-                if (!c.isNull(4)) {
-                    String aiJson = c.getString(4);
+                item.rejected = c.getInt(2) != 0;
+                item.userRotationDeg = c.getInt(3);
+                item.sentToLr = c.getInt(4) != 0;
+                item.exportedJpg = c.getInt(5) != 0;
+                if (!c.isNull(6)) {
+                    String aiJson = c.getString(6);
                     if (aiJson != null && !aiJson.isEmpty()) {
                         item.smartAnalysis = deserializeAnalysis(aiJson);
                     }
                 }
-                if (!c.isNull(5)) {
-                    String metaJson = c.getString(5);
+                if (!c.isNull(7)) {
+                    String metaJson = c.getString(7);
                     Cr3Parser.Cr3Metadata meta = deserializeMetadata(metaJson);
                     if (meta != null) {
                         item.metadata = meta;
@@ -302,7 +332,8 @@ public final class RatingStore {
         Map<String, StateRow> map = new HashMap<>(Math.max(16, items.size()));
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String[] cols = new String[]{
-                COL_KEY, COL_RATING, COL_SELECTED, COL_SENT, COL_EXPORTED, COL_AI_JSON, COL_META_JSON
+                COL_KEY, COL_RATING, COL_SELECTED, COL_REJECTED, COL_USER_ROTATION,
+                COL_SENT, COL_EXPORTED, COL_AI_JSON, COL_META_JSON
         };
         try (Cursor c = db.query(TABLE_STATE, cols, null, null, null, null, null)) {
             if (c != null) {
@@ -311,10 +342,12 @@ public final class RatingStore {
                     StateRow row = new StateRow();
                     row.rating = c.getInt(1);
                     row.selected = c.getInt(2) != 0;
-                    row.sentToLr = c.getInt(3) != 0;
-                    row.exportedJpg = c.getInt(4) != 0;
-                    row.aiJson = c.isNull(5) ? null : c.getString(5);
-                    row.metaJson = c.isNull(6) ? null : c.getString(6);
+                    row.rejected = c.getInt(3) != 0;
+                    row.userRotationDeg = c.getInt(4);
+                    row.sentToLr = c.getInt(5) != 0;
+                    row.exportedJpg = c.getInt(6) != 0;
+                    row.aiJson = c.isNull(7) ? null : c.getString(7);
+                    row.metaJson = c.isNull(8) ? null : c.getString(8);
                     map.put(key, row);
                 }
             }
@@ -324,6 +357,8 @@ public final class RatingStore {
             if (row != null) {
                 item.rating = row.rating;
                 item.selected = row.selected;
+                item.rejected = row.rejected;
+                item.userRotationDeg = row.userRotationDeg;
                 item.sentToLr = row.sentToLr;
                 item.exportedJpg = row.exportedJpg;
                 if (row.aiJson != null && !row.aiJson.isEmpty()) {
@@ -341,10 +376,12 @@ public final class RatingStore {
     }
 
     private void writeSnapshot(SQLiteDatabase db, WriteSnapshot s) {
-        ContentValues cv = new ContentValues(8);
+        ContentValues cv = new ContentValues(10);
         cv.put(COL_KEY, s.persistKey);
         cv.put(COL_RATING, s.rating);
         cv.put(COL_SELECTED, s.selected ? 1 : 0);
+        cv.put(COL_REJECTED, s.rejected ? 1 : 0);
+        cv.put(COL_USER_ROTATION, s.userRotationDeg);
         cv.put(COL_SENT, s.sentToLr ? 1 : 0);
         cv.put(COL_EXPORTED, s.exportedJpg ? 1 : 0);
         if (s.aiJson != null) cv.put(COL_AI_JSON, s.aiJson);
@@ -399,11 +436,23 @@ public final class RatingStore {
         enqueueSingle(item);
     }
 
+    public void saveRejected(Cr3Item item) {
+        enqueueSingle(item);
+    }
+
+    public void saveUserRotation(Cr3Item item) {
+        enqueueSingle(item);
+    }
+
     public void saveSent(Cr3Item item) {
         enqueueSingle(item);
     }
 
     public void saveSelectedBatch(List<Cr3Item> items) {
+        enqueueBatch(items);
+    }
+
+    public void saveRejectedBatch(List<Cr3Item> items) {
         enqueueBatch(items);
     }
 
@@ -522,6 +571,21 @@ public final class RatingStore {
             obj.put("primaryFaceCenterY", (double) a.primaryFaceCenterY);
             obj.put("minEyeOpenProb", (double) a.minEyeOpenProb);
             obj.put("avgSmileProb", (double) a.avgSmileProb);
+            if (a.primaryFaces != null && !a.primaryFaces.isEmpty()) {
+                JSONArray facesArr = new JSONArray();
+                for (SmartCullMetrics.FaceBox fb : a.primaryFaces) {
+                    JSONArray e = new JSONArray();
+                    e.put((double) fb.left);
+                    e.put((double) fb.top);
+                    e.put((double) fb.right);
+                    e.put((double) fb.bottom);
+                    e.put((double) fb.eyeX);
+                    e.put((double) fb.eyeY);
+                    e.put((double) fb.eyeOpenProb);
+                    facesArr.put(e);
+                }
+                obj.put("faces", facesArr);
+            }
             return obj.toString();
         } catch (Exception e) {
             return null;
@@ -556,6 +620,22 @@ public final class RatingStore {
             a.primaryFaceCenterY = (float) obj.optDouble("primaryFaceCenterY", -1.0);
             a.minEyeOpenProb = (float) obj.optDouble("minEyeOpenProb", -1.0);
             a.avgSmileProb = (float) obj.optDouble("avgSmileProb", -1.0);
+            JSONArray facesArr = obj.optJSONArray("faces");
+            if (facesArr != null) {
+                for (int i = 0; i < facesArr.length(); i++) {
+                    JSONArray e = facesArr.optJSONArray(i);
+                    if (e != null && e.length() >= 7) {
+                        a.primaryFaces.add(new SmartCullMetrics.FaceBox(
+                                (float) e.optDouble(0, 0.0),
+                                (float) e.optDouble(1, 0.0),
+                                (float) e.optDouble(2, 0.0),
+                                (float) e.optDouble(3, 0.0),
+                                (float) e.optDouble(4, 0.5),
+                                (float) e.optDouble(5, 0.5),
+                                (float) e.optDouble(6, -1.0)));
+                    }
+                }
+            }
             return a;
         } catch (Exception e) {
             return null;
@@ -675,5 +755,37 @@ public final class RatingStore {
 
     public void setPairRawJpg(boolean enabled) {
         prefs.edit().putBoolean(KEY_PAIR_RAW_JPG, enabled).apply();
+    }
+
+    public boolean isHideRejected() {
+        return prefs.getBoolean(KEY_HIDE_REJECTED, false);
+    }
+
+    public void setHideRejected(boolean enabled) {
+        prefs.edit().putBoolean(KEY_HIDE_REJECTED, enabled).apply();
+    }
+
+    public boolean isShowFaceBoxes() {
+        return prefs.getBoolean(KEY_SHOW_FACE_BOXES, false);
+    }
+
+    public void setShowFaceBoxes(boolean enabled) {
+        prefs.edit().putBoolean(KEY_SHOW_FACE_BOXES, enabled).apply();
+    }
+
+    public boolean isShowFilmstrip() {
+        return prefs.getBoolean(KEY_SHOW_FILMSTRIP, true);
+    }
+
+    public void setShowFilmstrip(boolean enabled) {
+        prefs.edit().putBoolean(KEY_SHOW_FILMSTRIP, enabled).apply();
+    }
+
+    public String getLastExportFolder() {
+        return prefs.getString(KEY_LAST_EXPORT_FOLDER, "");
+    }
+
+    public void setLastExportFolder(String folder) {
+        prefs.edit().putString(KEY_LAST_EXPORT_FOLDER, folder != null ? folder : "").apply();
     }
 }

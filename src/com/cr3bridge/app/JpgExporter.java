@@ -26,17 +26,23 @@ import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Losslessly extracts embedded full-res Track-1 JPEG (with EXIF orientation patch if missing)
- * from Canon .CR3 files (and copies .JPG or converts .CR2/.HIF) into Pictures/CR3Bridge,
- * supporting cancellation and duplicate prevention.
+ * Losslessly extracts embedded full-res JPEGs from all supported RAW formats
+ * (or copies paired/standalone JPG) across up to 3 parallel workers into
+ * Pictures/RawBridge[/<customSession>], preserving user manual rotation and preventing duplicates.
  */
 public final class JpgExporter {
 
     private static final int MAX_JPEG_BYTES = 32 * 1024 * 1024;
-    private static final String SUB_FOLDER = "CR3Bridge";
+    private static final String SUB_FOLDER = "RawBridge";
+    private static final int MAX_WORKERS = 3;
 
     public interface ProgressCallback {
         void onProgress(int completed, int total, String fileName);
@@ -48,6 +54,7 @@ public final class JpgExporter {
         public int failedCount;
         public boolean cancelled;
         public String lastError = "";
+        public String targetFolderLabel = SUB_FOLDER;
         public final List<Cr3Item> touchedItems = new ArrayList<>();
     }
 
@@ -59,52 +66,129 @@ public final class JpgExporter {
             List<Cr3Item> items,
             AtomicBoolean cancelFlag,
             ProgressCallback callback) {
+        return exportItemsToGallery(context, items, "", cancelFlag, callback);
+    }
 
-        ExportResult result = new ExportResult();
+    public static ExportResult exportItemsToGallery(
+            Context context,
+            List<Cr3Item> items,
+            String customSessionName,
+            AtomicBoolean cancelFlag,
+            ProgressCallback callback) {
+
+        final ExportResult result = new ExportResult();
         if (items == null || items.isEmpty()) return result;
 
-        ContentResolver resolver = context.getContentResolver();
-        int total = items.size();
+        final String sanitized = sanitizeSubfolder(customSessionName);
+        final String relativeFolder = sanitized.isEmpty() ? SUB_FOLDER : (SUB_FOLDER + "/" + sanitized);
+        result.targetFolderLabel = "Pictures/" + relativeFolder;
 
-        for (int i = 0; i < total; i++) {
-            if (cancelFlag != null && cancelFlag.get()) {
-                result.cancelled = true;
-                break;
-            }
-            Cr3Item item = items.get(i);
-            if (callback != null) {
-                callback.onProgress(i, total, item.displayName);
-            }
-            try {
-                String jpgName = toJpgFileName(item.displayName);
-                if (alreadyExistsInGallery(resolver, jpgName)) {
-                    item.exportedJpg = true;
-                    result.touchedItems.add(item);
-                    result.skippedCount++;
-                } else {
-                    byte[] jpegBytes = loadOrExtractJpeg(context, resolver, item);
-                    saveJpegToGallery(context, resolver, jpgName, jpegBytes);
-                    item.exportedJpg = true;
-                    result.touchedItems.add(item);
-                    result.exportedCount++;
+        final ContentResolver resolver = context.getContentResolver();
+        final int total = items.size();
+        final int workers = Math.min(MAX_WORKERS, total);
+        final AtomicInteger nextIdx = new AtomicInteger(0);
+        final AtomicInteger doneCount = new AtomicInteger(0);
+        final Object lock = new Object();
+
+        if (workers <= 1) {
+            exportWorker(context, resolver, items, relativeFolder, cancelFlag, callback, nextIdx, doneCount, result, lock);
+            return result;
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        List<Callable<Void>> tasks = new ArrayList<>(workers);
+        for (int w = 0; w < workers; w++) {
+            tasks.add(() -> {
+                exportWorker(context, resolver, items, relativeFolder, cancelFlag, callback, nextIdx, doneCount, result, lock);
+                return null;
+            });
+        }
+        try {
+            List<Future<Void>> futures = pool.invokeAll(tasks);
+            for (Future<Void> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception ignored) {
                 }
-            } catch (Exception e) {
-                result.failedCount++;
-                result.lastError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             }
-            if (callback != null) {
-                callback.onProgress(i + 1, total, item.displayName);
-            }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } finally {
+            pool.shutdownNow();
         }
         return result;
     }
 
-    private static boolean alreadyExistsInGallery(ContentResolver resolver, String jpgName) {
+    private static void exportWorker(
+            Context context,
+            ContentResolver resolver,
+            List<Cr3Item> items,
+            String relativeFolder,
+            AtomicBoolean cancelFlag,
+            ProgressCallback callback,
+            AtomicInteger nextIdx,
+            AtomicInteger doneCount,
+            ExportResult result,
+            Object lock) {
+
+        int total = items.size();
+        while (true) {
+            if (cancelFlag != null && cancelFlag.get()) {
+                synchronized (lock) {
+                    result.cancelled = true;
+                }
+                break;
+            }
+            int i = nextIdx.getAndIncrement();
+            if (i >= total) break;
+
+            Cr3Item item = items.get(i);
+            try {
+                String jpgName = toJpgFileName(item.displayName);
+                if (alreadyExistsInGallery(resolver, relativeFolder, jpgName)) {
+                    item.exportedJpg = true;
+                    synchronized (lock) {
+                        result.touchedItems.add(item);
+                        result.skippedCount++;
+                    }
+                } else {
+                    byte[] jpegBytes = loadOrExtractJpeg(context, resolver, item);
+                    if (item.userRotationDeg != 0) {
+                        jpegBytes = applyUserRotationExif(context, jpegBytes, item.userRotationDeg);
+                    }
+                    saveJpegToGallery(context, resolver, relativeFolder, jpgName, jpegBytes);
+                    item.exportedJpg = true;
+                    synchronized (lock) {
+                        result.touchedItems.add(item);
+                        result.exportedCount++;
+                    }
+                }
+            } catch (Exception e) {
+                synchronized (lock) {
+                    result.failedCount++;
+                    result.lastError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                }
+            }
+            int done = doneCount.incrementAndGet();
+            if (callback != null) {
+                callback.onProgress(done, total, item.displayName);
+            }
+        }
+    }
+
+    private static String sanitizeSubfolder(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        if (cleaned.equals(".") || cleaned.equals("..")) return "";
+        return cleaned;
+    }
+
+    private static boolean alreadyExistsInGallery(ContentResolver resolver, String relativeFolder, String jpgName) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             String[] proj = new String[]{MediaStore.Images.Media._ID};
             String sel = MediaStore.Images.Media.DISPLAY_NAME + " = ? AND "
                     + MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?";
-            String[] args = new String[]{jpgName, "%" + SUB_FOLDER + "%"};
+            String[] args = new String[]{jpgName, "%" + relativeFolder + "%"};
             try (Cursor c = resolver.query(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, sel, args, null)) {
                 return c != null && c.moveToFirst();
@@ -113,7 +197,7 @@ public final class JpgExporter {
             }
         } else {
             File outFile = new File(
-                    new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), SUB_FOLDER),
+                    new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), relativeFolder),
                     jpgName);
             return outFile.exists() && outFile.length() > 0;
         }
@@ -218,6 +302,47 @@ public final class JpgExporter {
         return data;
     }
 
+    public static int combineOrientation(int exifOrientation, int userRotationDeg) {
+        int baseDeg;
+        switch (exifOrientation) {
+            case ExifInterface.ORIENTATION_ROTATE_90:
+                baseDeg = 90;
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_180:
+                baseDeg = 180;
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_270:
+                baseDeg = 270;
+                break;
+            default:
+                baseDeg = 0;
+                break;
+        }
+        int total = ((baseDeg + userRotationDeg) % 360 + 360) % 360;
+        switch (total) {
+            case 90:
+                return ExifInterface.ORIENTATION_ROTATE_90;
+            case 180:
+                return ExifInterface.ORIENTATION_ROTATE_180;
+            case 270:
+                return ExifInterface.ORIENTATION_ROTATE_270;
+            default:
+                return ExifInterface.ORIENTATION_NORMAL;
+        }
+    }
+
+    private static byte[] applyUserRotationExif(Context context, byte[] jpegBytes, int userRotationDeg) {
+        if (userRotationDeg % 360 == 0) return jpegBytes;
+        int existing = ExifInterface.ORIENTATION_NORMAL;
+        try {
+            ExifInterface probe = new ExifInterface(new ByteArrayInputStream(jpegBytes));
+            existing = probe.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+        } catch (Exception ignored) {
+        }
+        int combined = combineOrientation(existing, userRotationDeg);
+        return writeOrientationExif(context, jpegBytes, combined);
+    }
+
     private static byte[] patchOrientationIfMissing(Context context, byte[] jpegBytes, int targetOrientation) {
         try {
             ExifInterface probe = new ExifInterface(new ByteArrayInputStream(jpegBytes));
@@ -228,17 +353,19 @@ public final class JpgExporter {
                 return jpegBytes;
             }
         } catch (Exception ignored) {
-            // Attempt temp-file patch below
         }
+        return writeOrientationExif(context, jpegBytes, targetOrientation);
+    }
 
+    private static byte[] writeOrientationExif(Context context, byte[] jpegBytes, int orientation) {
         File tmp = null;
         try {
-            tmp = File.createTempFile("cr3_orient_", ".jpg", context.getCacheDir());
+            tmp = File.createTempFile("raw_orient_", ".jpg", context.getCacheDir());
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(jpegBytes);
             }
             ExifInterface exif = new ExifInterface(tmp.getAbsolutePath());
-            exif.setAttribute(ExifInterface.TAG_ORIENTATION, String.valueOf(targetOrientation));
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, String.valueOf(orientation));
             exif.saveAttributes();
             try (FileInputStream fis = new FileInputStream(tmp);
                  ByteArrayOutputStream baos = new ByteArrayOutputStream((int) tmp.length())) {
@@ -262,6 +389,7 @@ public final class JpgExporter {
     private static void saveJpegToGallery(
             Context context,
             ContentResolver resolver,
+            String relativeFolder,
             String jpgName,
             byte[] jpegBytes) throws IOException {
 
@@ -270,7 +398,7 @@ public final class JpgExporter {
             values.put(MediaStore.Images.Media.DISPLAY_NAME, jpgName);
             values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
             values.put(MediaStore.Images.Media.RELATIVE_PATH,
-                    Environment.DIRECTORY_PICTURES + "/" + SUB_FOLDER);
+                    Environment.DIRECTORY_PICTURES + "/" + relativeFolder);
             values.put(MediaStore.Images.Media.IS_PENDING, 1);
 
             Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
@@ -293,7 +421,7 @@ public final class JpgExporter {
         } else {
             File dir = new File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                    SUB_FOLDER);
+                    relativeFolder);
             if (!dir.exists() && !dir.mkdirs()) {
                 throw new IOException("無法建立相簿資料夾：" + dir.getAbsolutePath());
             }

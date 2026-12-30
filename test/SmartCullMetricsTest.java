@@ -171,11 +171,19 @@ public final class SmartCullMetricsTest {
                 "face centerX expected ~0.30, got " + withFace.primaryFaceCenterX);
         assertTrue(withFace.primaryFaceCenterY > 0.21f && withFace.primaryFaceCenterY < 0.23f,
                 "face eye-line Y expected ~0.22, got " + withFace.primaryFaceCenterY);
+        assertTrue(withFace.primaryFaces != null && withFace.primaryFaces.size() == 2,
+                "expected 2 stored primary faces");
+        assertTrue(withFace.primaryFaces.get(0).eyeX > 0.29f && withFace.primaryFaces.get(0).eyeX < 0.31f,
+                "face[0] must be largest face");
+        assertTrue(withFace.primaryFaces.get(1).eyeX > 0.64f && withFace.primaryFaces.get(1).eyeX < 0.66f,
+                "face[1] must be smaller face");
 
         SmartCullMetrics.PhotoAnalysis noFace = new SmartCullMetrics.PhotoAnalysis();
         SmartCullMetrics.populateFaceMetrics(noFace, new ArrayList<>(), 1000, 800);
         assertTrue(noFace.primaryFaceCenterX == -1f && noFace.primaryFaceCenterY == -1f,
                 "no-face coordinates must reset to -1f");
+        assertTrue(noFace.primaryFaces != null && noFace.primaryFaces.isEmpty(),
+                "no-face primaryFaces must be empty");
     }
 
     private static void assertTrue(boolean cond, String msg) {

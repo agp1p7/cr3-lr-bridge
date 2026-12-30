@@ -41,7 +41,7 @@ if (-not (Test-Path $ReleaseApk)) {
     throw "Expected APK not found: $ReleaseApk"
 }
 
-$FinalApk = Join-Path $DistDir "CR3Bridge.apk"
+$FinalApk = Join-Path $DistDir "RawBridge.apk"
 Copy-Item $ReleaseApk $FinalApk -Force
 
 Write-Host "[3/3] Verifying APK signature..."

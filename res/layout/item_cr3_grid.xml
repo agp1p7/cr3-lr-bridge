@@ -59,6 +59,25 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
+        <!-- Top-right Reject Pill -->
+        <TextView
+            android:id="@+id/tvRejectBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="7dp"
+            android:layout_marginEnd="7dp"
+            android:background="@drawable/bg_badge_smart_warn"
+            android:paddingLeft="7dp"
+            android:paddingTop="2dp"
+            android:paddingRight="7dp"
+            android:paddingBottom="2dp"
+            android:text="✕ 淘汰"
+            android:textColor="@color/terracotta_red"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- Bottom-left Smart Culling Badge -->
         <TextView
             android:id="@+id/tvSmartBadge"

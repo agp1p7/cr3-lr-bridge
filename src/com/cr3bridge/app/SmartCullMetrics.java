@@ -56,6 +56,27 @@ public final class SmartCullMetrics {
         }
     }
 
+    public static final class FaceBox {
+        public final float left;
+        public final float top;
+        public final float right;
+        public final float bottom;
+        public final float eyeX;
+        public final float eyeY;
+        public final float eyeOpenProb;
+
+        public FaceBox(float left, float top, float right, float bottom,
+                       float eyeX, float eyeY, float eyeOpenProb) {
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+            this.eyeX = eyeX;
+            this.eyeY = eyeY;
+            this.eyeOpenProb = eyeOpenProb;
+        }
+    }
+
     public static final class PhotoAnalysis {
         public int index;
         public long timestampSec;
@@ -65,6 +86,7 @@ public final class SmartCullMetrics {
         public int primaryFaceCount;
         public float primaryFaceCenterX = -1f; // normalized 0..1 eye-line center, -1 if unavailable
         public float primaryFaceCenterY = -1f;
+        public List<FaceBox> primaryFaces = new ArrayList<>();
         public float minEyeOpenProb = -1f;
         public float avgSmileProb = -1f;
         public double highlightClipRatio;
@@ -239,6 +261,11 @@ public final class SmartCullMetrics {
     public static void populateFaceMetrics(PhotoAnalysis out, List<FaceMetric> faces, int frameW, int frameH) {
         out.primaryFaceCenterX = -1f;
         out.primaryFaceCenterY = -1f;
+        if (out.primaryFaces == null) {
+            out.primaryFaces = new ArrayList<>();
+        } else {
+            out.primaryFaces.clear();
+        }
         if (faces == null || faces.isEmpty()) {
             out.primaryFaceCount = 0;
             out.primaryFaceSharpness = 0.0;
@@ -268,17 +295,33 @@ public final class SmartCullMetrics {
             return;
         }
 
+        Collections.sort(primary, new Comparator<FaceMetric>() {
+            @Override
+            public int compare(FaceMetric a, FaceMetric b) {
+                return Long.compare(b.area(), a.area());
+            }
+        });
+
         out.primaryFaceCount = primary.size();
-        FaceMetric best = primary.get(0);
         double sharpSum = 0.0;
         float minEye = 2.0f;
         boolean hasEye = false;
         float smileSum = 0.0f;
         int smileCount = 0;
+        float fw = Math.max(1f, (float) frameW);
+        float fh = Math.max(1f, (float) frameH);
 
-        for (FaceMetric f : primary) {
-            if (f.area() > best.area()) {
-                best = f;
+        int maxStored = Math.min(12, primary.size());
+        for (int i = 0; i < primary.size(); i++) {
+            FaceMetric f = primary.get(i);
+            if (i < maxStored) {
+                float l = (float) clamp01(f.left / fw);
+                float t = (float) clamp01(f.top / fh);
+                float r = (float) clamp01(f.right / fw);
+                float b = (float) clamp01(f.bottom / fh);
+                float ex = (float) clamp01(((f.left + f.right) * 0.5f) / fw);
+                float ey = (float) clamp01((f.top + (f.bottom - f.top) * 0.38f) / fh);
+                out.primaryFaces.add(new FaceBox(l, t, r, b, ex, ey, f.eyeOpenProb));
             }
             sharpSum += f.faceSharpness;
             if (f.eyeOpenProb >= 0f) {
@@ -291,10 +334,10 @@ public final class SmartCullMetrics {
             }
         }
 
-        float cx = ((best.left + best.right) * 0.5f) / Math.max(1f, (float) frameW);
-        float cy = (best.top + (best.bottom - best.top) * 0.38f) / Math.max(1f, (float) frameH);
-        out.primaryFaceCenterX = (float) clamp01(cx);
-        out.primaryFaceCenterY = (float) clamp01(cy);
+        if (!out.primaryFaces.isEmpty()) {
+            out.primaryFaceCenterX = out.primaryFaces.get(0).eyeX;
+            out.primaryFaceCenterY = out.primaryFaces.get(0).eyeY;
+        }
 
         out.primaryFaceSharpness = sharpSum / primary.size();
         out.minEyeOpenProb = hasEye ? minEye : -1f;
