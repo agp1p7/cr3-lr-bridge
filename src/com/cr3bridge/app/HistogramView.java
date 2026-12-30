@@ -10,7 +10,12 @@ import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Lightweight dark-glass 256-bin luminance histogram overlay with highlight/shadow clipping readouts,
@@ -20,6 +25,12 @@ public class HistogramView extends View {
 
     private static final int HI_CLIP_THRESHOLD = 250;
     private static final int LO_CLIP_THRESHOLD = 6;
+    private static final int ZEBRA_WORKERS = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors()));
+    private static final ExecutorService ZEBRA_POOL = Executors.newFixedThreadPool(ZEBRA_WORKERS, r -> {
+        Thread t = new Thread(r, "ZebraOverlay");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final int[] bins = new int[256];
     private int maxBin = 1;
@@ -226,33 +237,56 @@ public class HistogramView extends View {
         }
         if (work == null) return null;
 
-        int w = work.getWidth();
-        int h = work.getHeight();
-        int[] row = new int[w];
+        final int w = work.getWidth();
+        final int h = work.getHeight();
+        final int[] pixels = new int[w * h];
+        work.getPixels(pixels, 0, w, 0, 0, w, h);
         final int hiColor = Color.argb(255, 255, 59, 48);
         final int loColor = Color.argb(255, 56, 189, 248);
 
-        for (int y = 0; y < h; y++) {
-            work.getPixels(row, 0, w, 0, y, w, 1);
+        int workers = Math.min(ZEBRA_WORKERS, Math.max(1, h / 128));
+        if (workers <= 1) {
+            applyZebraBand(pixels, w, 0, h, hiColor, loColor);
+        } else {
+            List<Future<?>> futures = new ArrayList<>(workers);
+            int band = (h + workers - 1) / workers;
+            for (int i = 0; i < workers; i++) {
+                final int yStart = i * band;
+                final int yEnd = Math.min(h, yStart + band);
+                if (yStart >= yEnd) break;
+                futures.add(ZEBRA_POOL.submit(() -> applyZebraBand(pixels, w, yStart, yEnd, hiColor, loColor)));
+            }
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        work.setPixels(pixels, 0, w, 0, 0, w, h);
+        return work;
+    }
+
+    private static void applyZebraBand(int[] pixels, int w, int yStart, int yEnd, int hiColor, int loColor) {
+        for (int y = yStart; y < yEnd; y++) {
+            int row = y * w;
             boolean stripe = ((y >> 2) & 1) == 0;
             for (int x = 0; x < w; x++) {
-                int c = row[x];
+                int c = pixels[row + x];
                 int r = (c >> 16) & 0xFF;
                 int g = (c >> 8) & 0xFF;
                 int b = c & 0xFF;
                 int luma = (r * 77 + g * 150 + b * 29) >> 8;
                 if (luma >= HI_CLIP_THRESHOLD) {
                     if (stripe || (((x + y) >> 2) & 1) == 0) {
-                        row[x] = hiColor;
+                        pixels[row + x] = hiColor;
                     }
                 } else if (luma <= LO_CLIP_THRESHOLD) {
                     if (!stripe || (((x - y) >> 2) & 1) == 0) {
-                        row[x] = loColor;
+                        pixels[row + x] = loColor;
                     }
                 }
             }
-            work.setPixels(row, 0, w, 0, y, w, 1);
         }
-        return work;
     }
 }

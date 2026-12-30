@@ -51,7 +51,8 @@ public final class SmartCuller {
         final AtomicInteger nextIndex = new AtomicInteger(0);
         final AtomicInteger doneCount = new AtomicInteger(0);
 
-        int workerCount = Math.min(4, total);
+        int cores = Runtime.getRuntime().availableProcessors();
+        int workerCount = Math.min(total, Math.max(4, Math.min(6, cores - 1)));
         ExecutorService pool = Executors.newFixedThreadPool(workerCount);
         List<Callable<Void>> tasks = new ArrayList<>(workerCount);
 
@@ -116,7 +117,7 @@ public final class SmartCuller {
         out.index = index;
 
         Cr3BitmapDecoder.DecodedPreview preview = Cr3BitmapDecoder.decodePreviewForKind(
-                resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 1024);
+                resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 768);
 
         if (preview != null && preview.metadata != null) {
             item.metadata = preview.metadata;

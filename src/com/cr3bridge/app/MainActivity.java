@@ -70,6 +70,8 @@ public class MainActivity extends Activity {
     private ExecutorService fullResExecutor;
     private ExecutorService preloadExecutor;
     private ExecutorService metaExecutor;
+    private ExecutorService diskWriteExecutor;
+    private int lastLoupeStepDir = 1;
     private final Set<String> thumbInFlight = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private final List<Cr3Item> rawScannedItems = new ArrayList<>();
@@ -207,7 +209,7 @@ public class MainActivity extends Activity {
                 return value.getByteCount() / 1024;
             }
         };
-        int loupeCacheKb = (int) Math.min(128 * 1024L, maxMemKb / 5L);
+        int loupeCacheKb = (int) Math.min(256 * 1024L, maxMemKb / 4L);
         loupeCache = new LruCache<String, Bitmap>(loupeCacheKb) {
             @Override
             protected int sizeOf(String key, Bitmap value) {
@@ -215,11 +217,17 @@ public class MainActivity extends Activity {
             }
         };
 
-        thumbExecutor = Executors.newFixedThreadPool(4);
+        int thumbWorkers = Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
+        thumbExecutor = Executors.newFixedThreadPool(thumbWorkers);
         fullResExecutor = Executors.newSingleThreadExecutor();
-        preloadExecutor = Executors.newSingleThreadExecutor();
+        preloadExecutor = Executors.newFixedThreadPool(2);
         metaExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "ExifPrefetch");
+            t.setPriority(Thread.MIN_PRIORITY);
+            return t;
+        });
+        diskWriteExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "DiskThumbWriter");
             t.setPriority(Thread.MIN_PRIORITY);
             return t;
         });
@@ -314,6 +322,7 @@ public class MainActivity extends Activity {
         if (fullResExecutor != null) fullResExecutor.shutdownNow();
         if (preloadExecutor != null) preloadExecutor.shutdownNow();
         if (metaExecutor != null) metaExecutor.shutdownNow();
+        if (diskWriteExecutor != null) diskWriteExecutor.shutdownNow();
     }
 
     private void bindViews() {
@@ -1117,6 +1126,7 @@ public class MainActivity extends Activity {
     private void prefetchMetadataInBackground(int expectedScanSeq) {
         final List<Cr3Item> snapshot = new ArrayList<>(allItems);
         metaExecutor.execute(() -> {
+            List<Cr3Item> toPersist = new ArrayList<>(48);
             int loadedSinceRefresh = 0;
             for (Cr3Item item : snapshot) {
                 if (scanSeq.get() != expectedScanSeq) return;
@@ -1124,7 +1134,12 @@ public class MainActivity extends Activity {
                     item.metadata = Cr3BitmapDecoder.readMetadataForKind(
                             getContentResolver(), item.safUri, item.fileSize, item.mediaKind);
                     item.metaLoaded = true;
+                    toPersist.add(item);
                     loadedSinceRefresh++;
+                    if (toPersist.size() >= 40) {
+                        store.saveMetadataBatch(new ArrayList<>(toPersist));
+                        toPersist.clear();
+                    }
                     if (loadedSinceRefresh >= 30) {
                         loadedSinceRefresh = 0;
                         runOnUiThread(() -> {
@@ -1135,6 +1150,9 @@ public class MainActivity extends Activity {
                         });
                     }
                 }
+            }
+            if (!toPersist.isEmpty()) {
+                store.saveMetadataBatch(toPersist);
             }
             runOnUiThread(() -> {
                 if (scanSeq.get() == expectedScanSeq && !isFinishing() && !isDestroyed()) {
@@ -1535,6 +1553,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已經是最後一張", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (delta != 0) lastLoupeStepDir = delta > 0 ? 1 : -1;
         currentLoupeIndex = next;
         focusedGridIndex = next;
         loadLoupePhoto(currentLoupeIndex);
@@ -1759,8 +1778,10 @@ public class MainActivity extends Activity {
     }
 
     private void preloadLoupeNeighbors(int centerIndex) {
-        final int[] offsets = new int[]{1, -1, 2};
-        final List<Cr3Item> toPreload = new ArrayList<>();
+        final int[] offsets = lastLoupeStepDir >= 0
+                ? new int[]{1, 2, 3, -1}
+                : new int[]{-1, -2, -3, 1};
+        final List<Cr3Item> toPreload = new ArrayList<>(offsets.length);
         for (int off : offsets) {
             int idx = centerIndex + off;
             if (idx >= 0 && idx < filteredItems.size()) {
@@ -1771,11 +1792,11 @@ public class MainActivity extends Activity {
             }
         }
         if (toPreload.isEmpty()) return;
-        preloadExecutor.execute(() -> {
-            for (Cr3Item neighbor : toPreload) {
+        for (final Cr3Item neighbor : toPreload) {
+            preloadExecutor.execute(() -> {
                 if (!isLoupeOpen() && !isCompareOpen()) return;
                 String key = neighbor.safUri.toString();
-                if (loupeCache.get(key) != null) continue;
+                if (loupeCache.get(key) != null) return;
                 Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
                         getContentResolver(), neighbor.safUri, neighbor.fileSize, neighbor.mediaKind, neighbor.metadata, true, 3200);
                 if (res != null) {
@@ -1785,8 +1806,8 @@ public class MainActivity extends Activity {
                         loupeCache.put(key, res.bitmap);
                     }
                 }
-            }
-        });
+            });
+        }
     }
 
     // =========================================================================
@@ -2966,7 +2987,8 @@ public class MainActivity extends Activity {
                             item.metaLoaded = true;
                             if (res.bitmap != null) {
                                 thumbCache.put(uriKey, res.bitmap);
-                                diskThumbCache.put(persistKey, res.bitmap);
+                                final Bitmap toCache = res.bitmap;
+                                diskWriteExecutor.execute(() -> diskThumbCache.put(persistKey, toCache));
                             }
                             runOnUiThread(() -> {
                                 if (isFinishing() || isDestroyed()) return;

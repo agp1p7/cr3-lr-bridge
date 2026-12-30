@@ -40,7 +40,9 @@ public final class DiskThumbCache {
         try {
             //noinspection ResultOfMethodCallIgnored
             f.setLastModified(System.currentTimeMillis());
-            return BitmapFactory.decodeFile(f.getAbsolutePath());
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
         } catch (Throwable ignored) {
             return null;
         }

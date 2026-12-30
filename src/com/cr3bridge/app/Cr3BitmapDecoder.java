@@ -222,7 +222,9 @@ public final class Cr3BitmapDecoder {
 
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = inSampleSize;
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inPreferredConfig = (maxEdgePx <= 512)
+                    ? Bitmap.Config.RGB_565
+                    : Bitmap.Config.ARGB_8888;
             Bitmap decoded;
             try (InputStream in = resolver.openInputStream(uri)) {
                 if (in == null) return new DecodedPreview(null, meta, false);
@@ -263,7 +265,9 @@ public final class Cr3BitmapDecoder {
 
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inSampleSize = inSampleSize;
-        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        opts.inPreferredConfig = (maxEdgePx <= 512)
+                ? Bitmap.Config.RGB_565
+                : Bitmap.Config.ARGB_8888;
         Bitmap decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length, opts);
         if (decoded == null) return null;
 

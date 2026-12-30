@@ -9,16 +9,20 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Persists per-file star ratings, selections, sent-to-LR badges, exported-JPG badges,
- * and AI Smart Culling results in SQLite (with one-time migration from SharedPreferences),
- * while keeping small app-level preferences in SharedPreferences.
+ * AI Smart Culling results, and cached EXIF + CR3 preview offsets in WAL-mode SQLite
+ * with non-blocking sequential async writes (zero UI-thread disk stalls).
  */
 public final class RatingStore {
 
@@ -75,7 +79,7 @@ public final class RatingStore {
     private static final String KEY_DB_MIGRATED_V1 = "db_migrated_v1";
 
     private static final String DB_NAME = "cr3_bridge.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
     private static final String TABLE_STATE = "photo_state";
     private static final String COL_KEY = "persist_key";
     private static final String COL_RATING = "rating";
@@ -83,6 +87,7 @@ public final class RatingStore {
     private static final String COL_SENT = "sent_to_lr";
     private static final String COL_EXPORTED = "exported_jpg";
     private static final String COL_AI_JSON = "ai_json";
+    private static final String COL_META_JSON = "meta_json";
     private static final String COL_UPDATED_AT = "updated_at";
 
     private static final class StateRow {
@@ -91,11 +96,54 @@ public final class RatingStore {
         boolean sentToLr;
         boolean exportedJpg;
         String aiJson;
+        String metaJson;
+    }
+
+    private static final class WriteSnapshot {
+        final String persistKey;
+        final int rating;
+        final boolean selected;
+        final boolean sentToLr;
+        final boolean exportedJpg;
+        final String aiJson;
+        final String metaJson;
+        final long updatedAt;
+
+        WriteSnapshot(Cr3Item item, long updatedAt) {
+            this.persistKey = item.getPersistKey();
+            this.rating = item.rating;
+            this.selected = item.selected;
+            this.sentToLr = item.sentToLr;
+            this.exportedJpg = item.exportedJpg;
+            this.aiJson = item.smartAnalysis != null ? serializeAnalysis(item.smartAnalysis) : null;
+            this.metaJson = (item.metaLoaded && item.metadata != null) ? serializeMetadata(item.metadata) : null;
+            this.updatedAt = updatedAt;
+        }
     }
 
     private static final class StateDbHelper extends SQLiteOpenHelper {
         StateDbHelper(Context context) {
             super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
+        }
+
+        @Override
+        public void onConfigure(SQLiteDatabase db) {
+            super.onConfigure(db);
+            try {
+                db.enableWriteAheadLogging();
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public void onOpen(SQLiteDatabase db) {
+            super.onOpen(db);
+            if (!db.isReadOnly()) {
+                try (Cursor c = db.rawQuery("PRAGMA synchronous = NORMAL", null)) {
+                    if (c != null) c.moveToFirst();
+                } catch (Exception ignored) {
+                }
+            }
         }
 
         @Override
@@ -107,17 +155,29 @@ public final class RatingStore {
                     + COL_SENT + " INTEGER NOT NULL DEFAULT 0, "
                     + COL_EXPORTED + " INTEGER NOT NULL DEFAULT 0, "
                     + COL_AI_JSON + " TEXT, "
+                    + COL_META_JSON + " TEXT, "
                     + COL_UPDATED_AT + " INTEGER NOT NULL DEFAULT 0)");
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            onCreate(db);
+            if (oldVersion < 2) {
+                try {
+                    db.execSQL("ALTER TABLE " + TABLE_STATE + " ADD COLUMN " + COL_META_JSON + " TEXT");
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
     private final SharedPreferences prefs;
     private final StateDbHelper dbHelper;
+    private final ExecutorService writeExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RatingStoreWriter");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.setDaemon(true);
+        return t;
+    });
 
     public RatingStore(Context context) {
         Context appCtx = context.getApplicationContext();
@@ -173,17 +233,15 @@ public final class RatingStore {
             try {
                 for (Map.Entry<String, StateRow> e : grouped.entrySet()) {
                     StateRow r = e.getValue();
-                    ContentValues cv = new ContentValues(7);
+                    ContentValues cv = new ContentValues(8);
                     cv.put(COL_KEY, e.getKey());
                     cv.put(COL_RATING, r.rating);
                     cv.put(COL_SELECTED, r.selected ? 1 : 0);
                     cv.put(COL_SENT, r.sentToLr ? 1 : 0);
                     cv.put(COL_EXPORTED, r.exportedJpg ? 1 : 0);
-                    if (r.aiJson != null) {
-                        cv.put(COL_AI_JSON, r.aiJson);
-                    } else {
-                        cv.putNull(COL_AI_JSON);
-                    }
+                    if (r.aiJson != null) cv.put(COL_AI_JSON, r.aiJson);
+                    else cv.putNull(COL_AI_JSON);
+                    cv.putNull(COL_META_JSON);
                     cv.put(COL_UPDATED_AT, now);
                     db.insertWithOnConflict(TABLE_STATE, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
                 }
@@ -213,20 +271,39 @@ public final class RatingStore {
     public void loadItemState(Cr3Item item) {
         if (item == null) return;
         SQLiteDatabase db = dbHelper.getReadableDatabase();
-        String[] cols = new String[]{COL_RATING, COL_SELECTED, COL_SENT, COL_EXPORTED, COL_AI_JSON};
+        String[] cols = new String[]{COL_RATING, COL_SELECTED, COL_SENT, COL_EXPORTED, COL_AI_JSON, COL_META_JSON};
         try (Cursor c = db.query(TABLE_STATE, cols, COL_KEY + " = ?",
                 new String[]{item.getPersistKey()}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
-                applyCursorToItem(c, item, 0);
+                item.rating = c.getInt(0);
+                item.selected = c.getInt(1) != 0;
+                item.sentToLr = c.getInt(2) != 0;
+                item.exportedJpg = c.getInt(3) != 0;
+                if (!c.isNull(4)) {
+                    String aiJson = c.getString(4);
+                    if (aiJson != null && !aiJson.isEmpty()) {
+                        item.smartAnalysis = deserializeAnalysis(aiJson);
+                    }
+                }
+                if (!c.isNull(5)) {
+                    String metaJson = c.getString(5);
+                    Cr3Parser.Cr3Metadata meta = deserializeMetadata(metaJson);
+                    if (meta != null) {
+                        item.metadata = meta;
+                        item.metaLoaded = true;
+                    }
+                }
             }
         }
     }
 
     public void loadItemsStateBatch(List<Cr3Item> items) {
         if (items == null || items.isEmpty()) return;
-        Map<String, StateRow> map = new HashMap<>();
+        Map<String, StateRow> map = new HashMap<>(Math.max(16, items.size()));
         SQLiteDatabase db = dbHelper.getReadableDatabase();
-        String[] cols = new String[]{COL_KEY, COL_RATING, COL_SELECTED, COL_SENT, COL_EXPORTED, COL_AI_JSON};
+        String[] cols = new String[]{
+                COL_KEY, COL_RATING, COL_SELECTED, COL_SENT, COL_EXPORTED, COL_AI_JSON, COL_META_JSON
+        };
         try (Cursor c = db.query(TABLE_STATE, cols, null, null, null, null, null)) {
             if (c != null) {
                 while (c.moveToNext()) {
@@ -237,6 +314,7 @@ public final class RatingStore {
                     row.sentToLr = c.getInt(3) != 0;
                     row.exportedJpg = c.getInt(4) != 0;
                     row.aiJson = c.isNull(5) ? null : c.getString(5);
+                    row.metaJson = c.isNull(6) ? null : c.getString(6);
                     map.put(key, row);
                 }
             }
@@ -251,94 +329,102 @@ public final class RatingStore {
                 if (row.aiJson != null && !row.aiJson.isEmpty()) {
                     item.smartAnalysis = deserializeAnalysis(row.aiJson);
                 }
+                if (row.metaJson != null && !row.metaJson.isEmpty()) {
+                    Cr3Parser.Cr3Metadata meta = deserializeMetadata(row.metaJson);
+                    if (meta != null) {
+                        item.metadata = meta;
+                        item.metaLoaded = true;
+                    }
+                }
             }
         }
     }
 
-    private static void applyCursorToItem(Cursor c, Cr3Item item, int offset) {
-        item.rating = c.getInt(offset);
-        item.selected = c.getInt(offset + 1) != 0;
-        item.sentToLr = c.getInt(offset + 2) != 0;
-        item.exportedJpg = c.getInt(offset + 3) != 0;
-        if (!c.isNull(offset + 4)) {
-            String aiJson = c.getString(offset + 4);
-            if (aiJson != null && !aiJson.isEmpty()) {
-                item.smartAnalysis = deserializeAnalysis(aiJson);
-            }
-        }
-    }
-
-    private void upsertItem(SQLiteDatabase db, Cr3Item item, long now) {
-        ContentValues cv = new ContentValues(7);
-        cv.put(COL_KEY, item.getPersistKey());
-        cv.put(COL_RATING, item.rating);
-        cv.put(COL_SELECTED, item.selected ? 1 : 0);
-        cv.put(COL_SENT, item.sentToLr ? 1 : 0);
-        cv.put(COL_EXPORTED, item.exportedJpg ? 1 : 0);
-        if (item.smartAnalysis != null) {
-            String encoded = serializeAnalysis(item.smartAnalysis);
-            if (encoded != null) {
-                cv.put(COL_AI_JSON, encoded);
-            } else {
-                cv.putNull(COL_AI_JSON);
-            }
-        } else {
-            cv.putNull(COL_AI_JSON);
-        }
-        cv.put(COL_UPDATED_AT, now);
+    private void writeSnapshot(SQLiteDatabase db, WriteSnapshot s) {
+        ContentValues cv = new ContentValues(8);
+        cv.put(COL_KEY, s.persistKey);
+        cv.put(COL_RATING, s.rating);
+        cv.put(COL_SELECTED, s.selected ? 1 : 0);
+        cv.put(COL_SENT, s.sentToLr ? 1 : 0);
+        cv.put(COL_EXPORTED, s.exportedJpg ? 1 : 0);
+        if (s.aiJson != null) cv.put(COL_AI_JSON, s.aiJson);
+        else cv.putNull(COL_AI_JSON);
+        if (s.metaJson != null) cv.put(COL_META_JSON, s.metaJson);
+        else cv.putNull(COL_META_JSON);
+        cv.put(COL_UPDATED_AT, s.updatedAt);
         db.insertWithOnConflict(TABLE_STATE, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
-    private void upsertBatch(List<Cr3Item> items) {
+    private void enqueueSingle(Cr3Item item) {
+        if (item == null) return;
+        final WriteSnapshot snap = new WriteSnapshot(item, System.currentTimeMillis());
+        writeExecutor.execute(() -> {
+            try {
+                writeSnapshot(dbHelper.getWritableDatabase(), snap);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void enqueueBatch(List<Cr3Item> items) {
         if (items == null || items.isEmpty()) return;
         long now = System.currentTimeMillis();
-        SQLiteDatabase db = dbHelper.getWritableDatabase();
-        db.beginTransaction();
-        try {
-            for (Cr3Item item : items) {
-                if (item != null) {
-                    upsertItem(db, item, now);
-                }
+        final List<WriteSnapshot> snaps = new ArrayList<>(items.size());
+        for (Cr3Item item : items) {
+            if (item != null) {
+                snaps.add(new WriteSnapshot(item, now));
             }
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
         }
+        if (snaps.isEmpty()) return;
+        writeExecutor.execute(() -> {
+            SQLiteDatabase db = dbHelper.getWritableDatabase();
+            db.beginTransaction();
+            try {
+                for (WriteSnapshot s : snaps) {
+                    writeSnapshot(db, s);
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+            } finally {
+                db.endTransaction();
+            }
+        });
     }
 
     public void saveRating(Cr3Item item) {
-        if (item == null) return;
-        upsertItem(dbHelper.getWritableDatabase(), item, System.currentTimeMillis());
+        enqueueSingle(item);
     }
 
     public void saveSelected(Cr3Item item) {
-        if (item == null) return;
-        upsertItem(dbHelper.getWritableDatabase(), item, System.currentTimeMillis());
+        enqueueSingle(item);
     }
 
     public void saveSent(Cr3Item item) {
-        if (item == null) return;
-        upsertItem(dbHelper.getWritableDatabase(), item, System.currentTimeMillis());
+        enqueueSingle(item);
     }
 
     public void saveSelectedBatch(List<Cr3Item> items) {
-        upsertBatch(items);
+        enqueueBatch(items);
     }
 
     public void saveRatingBatch(List<Cr3Item> items) {
-        upsertBatch(items);
+        enqueueBatch(items);
     }
 
     public void saveSentBatch(List<Cr3Item> items) {
-        upsertBatch(items);
+        enqueueBatch(items);
     }
 
     public void saveExportedJpgBatch(List<Cr3Item> items) {
-        upsertBatch(items);
+        enqueueBatch(items);
     }
 
     public void saveSmartAnalysisBatch(List<Cr3Item> items) {
-        upsertBatch(items);
+        enqueueBatch(items);
+    }
+
+    public void saveMetadataBatch(List<Cr3Item> items) {
+        enqueueBatch(items);
     }
 
     public int getHistoryKeyCount() {
@@ -352,8 +438,66 @@ public final class RatingStore {
     }
 
     public int clearAllPhotoHistory() {
-        SQLiteDatabase db = dbHelper.getWritableDatabase();
-        return db.delete(TABLE_STATE, null, null);
+        Future<Integer> future = writeExecutor.submit(() -> {
+            SQLiteDatabase db = dbHelper.getWritableDatabase();
+            return db.delete(TABLE_STATE, null, null);
+        });
+        try {
+            return future.get();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String serializeMetadata(Cr3Parser.Cr3Metadata m) {
+        if (m == null) return null;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("cm", m.cameraModel != null ? m.cameraModel : "");
+            obj.put("lm", m.lensModel != null ? m.lensModel : "");
+            obj.put("ss", m.shutterSpeed != null ? m.shutterSpeed : "");
+            obj.put("ap", m.aperture != null ? m.aperture : "");
+            obj.put("iso", m.iso != null ? m.iso : "");
+            obj.put("fl", m.focalLength != null ? m.focalLength : "");
+            obj.put("eb", m.exposureBias != null ? m.exposureBias : "");
+            obj.put("dt", m.dateTimeOriginal != null ? m.dateTimeOriginal : "");
+            obj.put("or", m.orientation);
+            obj.put("to", m.thmbOffset);
+            obj.put("tl", m.thmbLength);
+            obj.put("po", m.prvwOffset);
+            obj.put("pl", m.prvwLength);
+            obj.put("fo", m.fullJpegOffset);
+            obj.put("fln", m.fullJpegLength);
+            return obj.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Cr3Parser.Cr3Metadata deserializeMetadata(String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            Cr3Parser.Cr3Metadata m = new Cr3Parser.Cr3Metadata();
+            m.cameraModel = obj.optString("cm", "");
+            m.lensModel = obj.optString("lm", "");
+            m.shutterSpeed = obj.optString("ss", "");
+            m.aperture = obj.optString("ap", "");
+            m.iso = obj.optString("iso", "");
+            m.focalLength = obj.optString("fl", "");
+            m.exposureBias = obj.optString("eb", "");
+            m.dateTimeOriginal = obj.optString("dt", "");
+            m.orientation = obj.optInt("or", 1);
+            m.thmbOffset = obj.optLong("to", -1L);
+            m.thmbLength = obj.optInt("tl", 0);
+            m.prvwOffset = obj.optLong("po", -1L);
+            m.prvwLength = obj.optInt("pl", 0);
+            m.fullJpegOffset = obj.optLong("fo", -1L);
+            m.fullJpegLength = obj.optInt("fln", 0);
+            return m;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String serializeAnalysis(SmartCullMetrics.PhotoAnalysis a) {

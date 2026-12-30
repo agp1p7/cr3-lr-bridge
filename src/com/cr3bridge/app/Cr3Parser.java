@@ -117,7 +117,12 @@ public final class Cr3Parser {
             if (box == null) break;
 
             if ("moov".equals(box.type)) {
-                parseMoovChildren(ch, box.payloadStart, box.end, fileSize, meta);
+                if (box.payloadSize > 0 && box.payloadSize <= 4L * 1024L * 1024L) {
+                    byte[] moovBuf = readBytes(ch, box.payloadStart, (int) box.payloadSize);
+                    parseMoovChildrenFromBytes(ch, moovBuf, 0, moovBuf.length, box.payloadStart, fileSize, meta);
+                } else {
+                    parseMoovChildren(ch, box.payloadStart, box.end, fileSize, meta);
+                }
             } else if ("uuid".equals(box.type) && box.payloadSize >= 16) {
                 byte[] uuid = readBytes(ch, box.payloadStart, 16);
                 if (bytesEqual(uuid, UUID_CANON_PRVW)) {
@@ -126,6 +131,168 @@ public final class Cr3Parser {
             }
             // mdat and other boxes are skipped in O(1) by advancing pos to box.end
             pos = box.end;
+        }
+    }
+
+    private static void parseMoovChildrenFromBytes(
+            FileChannel ch, byte[] buf, int start, int end, long baseFileOffset, long fileSize, Cr3Metadata meta)
+            throws IOException {
+        int pos = start;
+        while (pos + 8 <= end) {
+            BytesBox box = readBoxHeaderFromBytes(buf, pos, end);
+            if (box == null) break;
+
+            if ("uuid".equals(box.type) && box.payloadSize >= 16) {
+                if (bytesEqualSlice(buf, box.payloadStart, UUID_CANON_META)) {
+                    parseCanonMetaChildrenFromBytes(
+                            buf, box.payloadStart + 16, box.end, baseFileOffset, meta);
+                }
+            } else if ("trak".equals(box.type)) {
+                parseTrakFromBytes(ch, buf, box.payloadStart, box.end, fileSize, meta);
+            }
+            pos = box.end;
+        }
+    }
+
+    private static void parseCanonMetaChildrenFromBytes(
+            byte[] buf, int start, int end, long baseFileOffset, Cr3Metadata meta) {
+        int pos = start;
+        while (pos + 8 <= end) {
+            BytesBox box = readBoxHeaderFromBytes(buf, pos, end);
+            if (box == null) break;
+
+            if ("CMT1".equals(box.type) || "CMT2".equals(box.type)) {
+                int len = box.end - box.payloadStart;
+                if (len >= 8 && len <= 1024 * 1024) {
+                    byte[] tiff = new byte[len];
+                    System.arraycopy(buf, box.payloadStart, tiff, 0, len);
+                    parseTiffIfd(tiff, meta);
+                }
+            } else if ("THMB".equals(box.type)) {
+                int scanLen = Math.min(128, box.end - box.payloadStart);
+                if (scanLen > 3) {
+                    int soiRel = findJpegSoiSlice(buf, box.payloadStart, scanLen);
+                    if (soiRel >= 0) {
+                        long absOffset = baseFileOffset + box.payloadStart + soiRel;
+                        long jpegLen = (box.end - (box.payloadStart + soiRel));
+                        if (jpegLen > 64 && jpegLen <= Integer.MAX_VALUE) {
+                            meta.thmbOffset = absOffset;
+                            meta.thmbLength = (int) jpegLen;
+                        }
+                    }
+                }
+            }
+            pos = box.end;
+        }
+    }
+
+    private static void parseTrakFromBytes(
+            FileChannel ch, byte[] buf, int start, int end, long fileSize, Cr3Metadata meta)
+            throws IOException {
+        SampleLocation loc = new SampleLocation();
+        parseTrakContainersFromBytes(buf, start, end, loc);
+        if (loc.offset > 0 && loc.size > 1024 && loc.offset + loc.size <= fileSize) {
+            byte[] magic = readBytes(ch, loc.offset, 3);
+            if ((magic[0] & 0xFF) == 0xFF && (magic[1] & 0xFF) == 0xD8 && (magic[2] & 0xFF) == 0xFF) {
+                if (loc.size > meta.fullJpegLength && loc.size <= Integer.MAX_VALUE) {
+                    meta.fullJpegOffset = loc.offset;
+                    meta.fullJpegLength = (int) loc.size;
+                }
+            }
+        }
+    }
+
+    private static void parseTrakContainersFromBytes(byte[] buf, int start, int end, SampleLocation loc) {
+        int pos = start;
+        while (pos + 8 <= end) {
+            BytesBox box = readBoxHeaderFromBytes(buf, pos, end);
+            if (box == null) break;
+
+            if ("mdia".equals(box.type) || "minf".equals(box.type) || "stbl".equals(box.type)) {
+                parseTrakContainersFromBytes(buf, box.payloadStart, box.end, loc);
+            } else if ("stco".equals(box.type)) {
+                int len = box.end - box.payloadStart;
+                if (len >= 12) {
+                    long count = readUInt32BE(buf, box.payloadStart + 4);
+                    if (count >= 1) {
+                        loc.offset = readUInt32BE(buf, box.payloadStart + 8);
+                    }
+                }
+            } else if ("co64".equals(box.type)) {
+                int len = box.end - box.payloadStart;
+                if (len >= 16) {
+                    long count = readUInt32BE(buf, box.payloadStart + 4);
+                    if (count >= 1) {
+                        loc.offset = readInt64BE(buf, box.payloadStart + 8);
+                    }
+                }
+            } else if ("stsz".equals(box.type)) {
+                int len = box.end - box.payloadStart;
+                if (len >= 12) {
+                    long constantSize = readUInt32BE(buf, box.payloadStart + 4);
+                    long sampleCount = readUInt32BE(buf, box.payloadStart + 8);
+                    if (constantSize > 0) {
+                        loc.size = constantSize;
+                    } else if (sampleCount >= 1 && len >= 16) {
+                        loc.size = readUInt32BE(buf, box.payloadStart + 12);
+                    }
+                }
+            }
+            pos = box.end;
+        }
+    }
+
+    private static BytesBox readBoxHeaderFromBytes(byte[] buf, int pos, int containerEnd) {
+        if (pos + 8 > containerEnd) return null;
+        long size = readUInt32BE(buf, pos);
+        String type = new String(buf, pos + 4, 4, StandardCharsets.US_ASCII);
+        int headerLen = 8;
+
+        if (size == 1) {
+            if (pos + 16 > containerEnd) return null;
+            size = readInt64BE(buf, pos + 8);
+            headerLen = 16;
+        } else if (size == 0) {
+            size = containerEnd - pos;
+        }
+
+        if (size < headerLen) return null;
+        long boxEndLong = pos + size;
+        int boxEnd = (boxEndLong <= pos || boxEndLong > containerEnd) ? containerEnd : (int) boxEndLong;
+        return new BytesBox(type, pos + headerLen, boxEnd);
+    }
+
+    private static int findJpegSoiSlice(byte[] data, int start, int length) {
+        int limit = start + length - 3;
+        for (int i = start; i <= limit; i++) {
+            if ((data[i] & 0xFF) == 0xFF
+                    && (data[i + 1] & 0xFF) == 0xD8
+                    && (data[i + 2] & 0xFF) == 0xFF) {
+                return i - start;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean bytesEqualSlice(byte[] buf, int offset, byte[] target) {
+        if (offset < 0 || target == null || offset + target.length > buf.length) return false;
+        for (int i = 0; i < target.length; i++) {
+            if (buf[offset + i] != target[i]) return false;
+        }
+        return true;
+    }
+
+    private static final class BytesBox {
+        final String type;
+        final int payloadStart;
+        final int end;
+        final int payloadSize;
+
+        BytesBox(String type, int payloadStart, int end) {
+            this.type = type;
+            this.payloadStart = payloadStart;
+            this.end = end;
+            this.payloadSize = Math.max(0, end - payloadStart);
         }
     }
 
