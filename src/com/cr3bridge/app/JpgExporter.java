@@ -121,6 +121,9 @@ public final class JpgExporter {
 
     private static byte[] loadOrExtractJpeg(
             Context context, ContentResolver resolver, Cr3Item item) throws IOException {
+        if (item.hasPairedJpg()) {
+            return copyAllBytes(resolver, item.pairedJpgUri);
+        }
         if (item.mediaKind == Cr3Item.MediaKind.JPG) {
             return copyAllBytes(resolver, item.safUri);
         }

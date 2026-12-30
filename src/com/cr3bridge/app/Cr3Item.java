@@ -29,6 +29,11 @@ public final class Cr3Item {
     public boolean sentToLr = false;
     public boolean exportedJpg = false;
 
+    // Optional paired sidecar JPG from RAW+JPG shooting
+    public Uri pairedJpgUri;
+    public String pairedJpgName;
+    public long pairedJpgSize;
+
     public Cr3Item(Uri safUri, String displayName, long fileSize, long lastModified) {
         this.safUri = safUri;
         this.displayName = displayName;
@@ -36,6 +41,21 @@ public final class Cr3Item {
         this.lastModified = lastModified;
         MediaKind detected = detectMediaKind(displayName);
         this.mediaKind = detected != null ? detected : MediaKind.CR3;
+    }
+
+    public boolean hasPairedJpg() {
+        return pairedJpgUri != null;
+    }
+
+    public boolean isRawKind() {
+        return mediaKind == MediaKind.CR3 || mediaKind == MediaKind.CR2;
+    }
+
+    public String getBaseNameLower() {
+        if (displayName == null) return "";
+        int dot = displayName.lastIndexOf('.');
+        String base = dot > 0 ? displayName.substring(0, dot) : displayName;
+        return base.toLowerCase(Locale.US);
     }
 
     public static MediaKind detectMediaKind(String name) {

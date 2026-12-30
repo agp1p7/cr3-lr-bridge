@@ -38,8 +38,11 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -60,6 +63,7 @@ public class MainActivity extends Activity {
     }
 
     private RatingStore store;
+    private DiskThumbCache diskThumbCache;
     private LruCache<String, Bitmap> thumbCache;
     private LruCache<String, Bitmap> loupeCache;
     private ExecutorService thumbExecutor;
@@ -68,14 +72,23 @@ public class MainActivity extends Activity {
     private ExecutorService metaExecutor;
     private final Set<String> thumbInFlight = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
+    private final List<Cr3Item> rawScannedItems = new ArrayList<>();
+    private final Map<Cr3Item, String> itemParentKeys = new HashMap<>();
     private final List<Cr3Item> allItems = new ArrayList<>();
     private final List<Cr3Item> filteredItems = new ArrayList<>();
+    private final Map<Integer, List<Cr3Item>> burstGroupsById = new HashMap<>();
+    private final Set<Integer> expandedBurstGroups = new HashSet<>();
     private FilterMode filterMode = FilterMode.ALL;
     private RatingStore.SortField sortField = RatingStore.SortField.NAME;
     private boolean sortAscending = true;
     private boolean autoAdvance = false;
     private boolean showHistogram = false;
     private boolean zebraEnabled = false;
+    private boolean peakingEnabled = false;
+    private boolean burstStacking = false;
+    private boolean pairRawJpg = true;
+    private boolean isShiftDown = false;
+    private int lastSelectedGridIndex = -1;
     private RatingStore.MouseSideAction mouseSideAction = RatingStore.MouseSideAction.PREV_NEXT;
 
     // Active send queue
@@ -95,6 +108,7 @@ public class MainActivity extends Activity {
     private TextView btnOpenFolder;
     private TextView btnSendLr;
     private TextView chipAll, chipSelected, chipStar1, chipStar3, chipStar5, chipUnsent, chipSmartPick, chipSmartFlag;
+    private TextView chipBurstStack, chipPairRawJpg;
     private TextView tvStatsSummary;
     private GridView gridPhotos;
     private View emptyState;
@@ -126,6 +140,7 @@ public class MainActivity extends Activity {
     private TextView btnLoupeCompare;
     private TextView btnLoupeHistogram;
     private TextView btnLoupeZebra;
+    private TextView btnLoupePeaking;
     private TextView btnLoupeAutoAdv;
     private HistogramView loupeHistogram;
 
@@ -162,7 +177,7 @@ public class MainActivity extends Activity {
     private boolean compareSyncZoom = true;
     private boolean hudVisible = true;
     private Bitmap currentLoupeBitmap = null;
-    private Bitmap currentZebraBitmap = null;
+    private Bitmap currentOverlayBitmap = null;
     private final AtomicInteger loupeLoadSeq = new AtomicInteger(0);
     private final AtomicInteger scanSeq = new AtomicInteger(0);
     private final AtomicInteger compareSeqA = new AtomicInteger(0);
@@ -175,10 +190,13 @@ public class MainActivity extends Activity {
         applyImmersiveFullscreen();
 
         store = new RatingStore(this);
+        diskThumbCache = new DiskThumbCache(this);
         sortAscending = store.isSortAscending();
         sortField = store.getSortField();
         autoAdvance = store.isAutoAdvance();
         showHistogram = store.isShowHistogram();
+        burstStacking = store.isBurstStacking();
+        pairRawJpg = store.isPairRawJpg();
         mouseSideAction = store.getMouseSideAction();
 
         long maxMemKb = Runtime.getRuntime().maxMemory() / 1024L;
@@ -239,7 +257,15 @@ public class MainActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveFullscreen();
+        } else {
+            isShiftDown = false;
         }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        isShiftDown = false;
     }
 
     @SuppressWarnings("deprecation")
@@ -283,7 +309,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        releaseZebraBitmap();
+        releaseOverlayBitmap();
         if (thumbExecutor != null) thumbExecutor.shutdownNow();
         if (fullResExecutor != null) fullResExecutor.shutdownNow();
         if (preloadExecutor != null) preloadExecutor.shutdownNow();
@@ -308,6 +334,8 @@ public class MainActivity extends Activity {
         chipUnsent = findViewById(R.id.chipUnsent);
         chipSmartPick = findViewById(R.id.chipSmartPick);
         chipSmartFlag = findViewById(R.id.chipSmartFlag);
+        chipBurstStack = findViewById(R.id.chipBurstStack);
+        chipPairRawJpg = findViewById(R.id.chipPairRawJpg);
         tvStatsSummary = findViewById(R.id.tvStatsSummary);
 
         gridPhotos = findViewById(R.id.gridPhotos);
@@ -339,6 +367,7 @@ public class MainActivity extends Activity {
         btnLoupeCompare = findViewById(R.id.btnLoupeCompare);
         btnLoupeHistogram = findViewById(R.id.btnLoupeHistogram);
         btnLoupeZebra = findViewById(R.id.btnLoupeZebra);
+        btnLoupePeaking = findViewById(R.id.btnLoupePeaking);
         btnLoupeAutoAdv = findViewById(R.id.btnLoupeAutoAdv);
         loupeHistogram = findViewById(R.id.loupeHistogram);
 
@@ -420,6 +449,13 @@ public class MainActivity extends Activity {
         });
         btnLoupeZebra.setOnClickListener(v -> {
             zebraEnabled = !zebraEnabled;
+            if (zebraEnabled) peakingEnabled = false;
+            updateLoupeToolButtons();
+            applyLoupeDisplayBitmap(loupeLoadSeq.get());
+        });
+        btnLoupePeaking.setOnClickListener(v -> {
+            peakingEnabled = !peakingEnabled;
+            if (peakingEnabled) zebraEnabled = false;
             updateLoupeToolButtons();
             applyLoupeDisplayBitmap(loupeLoadSeq.get());
         });
@@ -438,9 +474,15 @@ public class MainActivity extends Activity {
         chipUnsent.setOnClickListener(v -> setFilterMode(FilterMode.UNSENT));
         chipSmartPick.setOnClickListener(v -> setFilterMode(FilterMode.SMART_PICK));
         chipSmartFlag.setOnClickListener(v -> setFilterMode(FilterMode.SMART_FLAG));
+        chipBurstStack.setOnClickListener(v -> toggleBurstStacking());
+        chipPairRawJpg.setOnClickListener(v -> togglePairRawJpg());
 
         gridPhotos.setOnItemClickListener((parent, view, position, id) -> {
             focusedGridIndex = position;
+            if (isShiftDown && lastSelectedGridIndex >= 0) {
+                selectGridRange(lastSelectedGridIndex, position);
+                return;
+            }
             openLoupe(position);
         });
 
@@ -485,7 +527,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onMiddleClick() {
-                loupeImage.toggleQuickZoom();
+                toggleLoupeSmartZoom();
             }
 
             @Override
@@ -509,8 +551,8 @@ public class MainActivity extends Activity {
             float cx = compareImageA.getWidth() * 0.5f;
             float cy = compareImageA.getHeight() * 0.5f;
             if (compareImageA.getRelativeZoom() < 1.8f) {
-                compareImageA.toggleQuickZoom();
-                if (!compareSyncZoom) compareImageB.toggleQuickZoom();
+                toggleCompareSmartZoom(true);
+                if (!compareSyncZoom) toggleCompareSmartZoom(false);
             } else {
                 compareImageA.zoomBy(1.4f, cx, cy);
                 if (!compareSyncZoom) {
@@ -637,7 +679,7 @@ public class MainActivity extends Activity {
                 break;
             case ZOOM_TOGGLE:
                 if (isForward) {
-                    loupeImage.toggleQuickZoom();
+                    toggleLoupeSmartZoom();
                 } else {
                     loupeImage.resetZoom();
                 }
@@ -732,9 +774,178 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void toggleLoupeSmartZoom() {
+        Cr3Item item = getCurrentLoupeItem();
+        if (item != null && item.smartAnalysis != null
+                && item.smartAnalysis.primaryFaceCenterX >= 0f
+                && item.smartAnalysis.primaryFaceCenterY >= 0f) {
+            loupeImage.toggleQuickZoom(
+                    item.smartAnalysis.primaryFaceCenterX,
+                    item.smartAnalysis.primaryFaceCenterY);
+        } else {
+            loupeImage.toggleQuickZoom();
+        }
+    }
+
+    private void toggleCompareSmartZoom(boolean isA) {
+        int idx = isA ? compareIndexA : compareIndexB;
+        ZoomableImageView view = isA ? compareImageA : compareImageB;
+        if (idx >= 0 && idx < filteredItems.size()) {
+            Cr3Item item = filteredItems.get(idx);
+            if (item.smartAnalysis != null
+                    && item.smartAnalysis.primaryFaceCenterX >= 0f
+                    && item.smartAnalysis.primaryFaceCenterY >= 0f) {
+                view.toggleQuickZoom(
+                        item.smartAnalysis.primaryFaceCenterX,
+                        item.smartAnalysis.primaryFaceCenterY);
+                return;
+            }
+        }
+        view.toggleQuickZoom();
+    }
+
+    private void toggleBurstStacking() {
+        if (!burstStacking) {
+            boolean hasBurst = false;
+            for (Cr3Item item : allItems) {
+                if (item.smartAnalysis != null && item.smartAnalysis.burstSize >= 2) {
+                    hasBurst = true;
+                    break;
+                }
+            }
+            if (!hasBurst) {
+                Toast.makeText(this, "請先執行「✨ 智慧挑片」完成連拍分組", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        burstStacking = !burstStacking;
+        store.setBurstStacking(burstStacking);
+        expandedBurstGroups.clear();
+        applyFilter();
+        Toast.makeText(this,
+                burstStacking ? "已開啟連拍折疊（長按堆疊標籤可 A/B 對比）" : "已展開全部連拍照片",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void togglePairRawJpg() {
+        pairRawJpg = !pairRawJpg;
+        store.setPairRawJpg(pairRawJpg);
+        expandedBurstGroups.clear();
+        rebuildPairedItems();
+        sortAllItems();
+        applyFilter();
+        updateFolderInfoText(store.getLastTreeLabel());
+        Toast.makeText(this,
+                pairRawJpg ? "已開啟 RAW+JPG 同名自動合併" : "已取消合併，分別顯示 RAW 與 JPG",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void rebuildPairedItems() {
+        allItems.clear();
+        for (Cr3Item item : rawScannedItems) {
+            item.pairedJpgUri = null;
+            item.pairedJpgName = null;
+            item.pairedJpgSize = 0L;
+        }
+        if (!pairRawJpg) {
+            allItems.addAll(rawScannedItems);
+            return;
+        }
+
+        Map<String, Cr3Item> rawByKey = new HashMap<>();
+        Map<String, Cr3Item> jpgByKey = new HashMap<>();
+        for (Cr3Item item : rawScannedItems) {
+            String parent = itemParentKeys.get(item);
+            if (parent == null) parent = "";
+            String pairKey = parent + "|" + item.getBaseNameLower();
+            if (item.isRawKind()) {
+                rawByKey.put(pairKey, item);
+            } else if (item.mediaKind == Cr3Item.MediaKind.JPG) {
+                jpgByKey.put(pairKey, item);
+            }
+        }
+
+        Set<Cr3Item> pairedJpgs = new HashSet<>();
+        for (Map.Entry<String, Cr3Item> e : rawByKey.entrySet()) {
+            Cr3Item jpg = jpgByKey.get(e.getKey());
+            if (jpg != null) {
+                Cr3Item raw = e.getValue();
+                raw.pairedJpgUri = jpg.safUri;
+                raw.pairedJpgName = jpg.displayName;
+                raw.pairedJpgSize = jpg.fileSize;
+                pairedJpgs.add(jpg);
+            }
+        }
+
+        for (Cr3Item item : rawScannedItems) {
+            if (!pairedJpgs.contains(item)) {
+                allItems.add(item);
+            }
+        }
+    }
+
+    private void updateFolderInfoText(String label) {
+        String name = (label != null && !label.isEmpty()) ? label : "記憶卡資料夾";
+        int pairedCount = 0;
+        for (Cr3Item item : allItems) {
+            if (item.hasPairedJpg()) pairedCount++;
+        }
+        String suffix = pairedCount > 0 ? "（已合併 " + pairedCount + " 組 RAW+JPG）" : "";
+        tvFolderInfo.setText(name + " · 共 " + allItems.size() + " 張照片" + suffix);
+    }
+
+    private void selectGridRange(int fromIdx, int toIdx) {
+        if (filteredItems.isEmpty()) return;
+        int lo = Math.max(0, Math.min(fromIdx, toIdx));
+        int hi = Math.min(filteredItems.size() - 1, Math.max(fromIdx, toIdx));
+        List<Cr3Item> changed = new ArrayList<>();
+        for (int i = lo; i <= hi; i++) {
+            Cr3Item it = filteredItems.get(i);
+            if (!it.selected) {
+                it.selected = true;
+                changed.add(it);
+            }
+        }
+        lastSelectedGridIndex = toIdx;
+        focusedGridIndex = toIdx;
+        store.saveSelectedBatch(changed);
+        updateFilterAndCounters();
+        gridAdapter.notifyDataSetChanged();
+        Toast.makeText(this, "已連選 " + (hi - lo + 1) + " 張（新增 " + changed.size() + " 張）", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openBurstCompare(int burstGroupId) {
+        List<Cr3Item> group = burstGroupsById.get(burstGroupId);
+        if (group == null || group.size() < 2) return;
+        List<Cr3Item> sorted = new ArrayList<>(group);
+        Collections.sort(sorted, (a, b) -> {
+            int ra = (a.smartAnalysis != null && a.smartAnalysis.burstRank > 0) ? a.smartAnalysis.burstRank : 999;
+            int rb = (b.smartAnalysis != null && b.smartAnalysis.burstRank > 0) ? b.smartAnalysis.burstRank : 999;
+            return Integer.compare(ra, rb);
+        });
+        int idxA = filteredItems.indexOf(sorted.get(0));
+        int idxB = filteredItems.indexOf(sorted.get(1));
+        if (idxA < 0 || idxB < 0) {
+            expandedBurstGroups.add(burstGroupId);
+            applyFilter();
+            idxA = filteredItems.indexOf(sorted.get(0));
+            idxB = filteredItems.indexOf(sorted.get(1));
+        }
+        if (idxA >= 0 && idxB >= 0) {
+            compareIndexA = idxA;
+            compareIndexB = idxB;
+            compareActiveIsA = true;
+            compareOverlay.setVisibility(View.VISIBLE);
+            updateCompareSyncUi();
+            loadComparePane(true, compareIndexA);
+            loadComparePane(false, compareIndexB);
+        }
+    }
+
     private void updateLoupeToolButtons() {
         setChipStyle(btnLoupeHistogram, showHistogram);
         setChipStyle(btnLoupeZebra, zebraEnabled);
+        setChipStyle(btnLoupePeaking, peakingEnabled);
         setChipStyle(btnLoupeAutoAdv, autoAdvance);
         btnLoupeAutoAdv.setText(autoAdvance ? "自動跳下張：開" : "自動跳下張");
         loupeHistogram.setVisibility(showHistogram && hudVisible && isLoupeOpen() ? View.VISIBLE : View.GONE);
@@ -789,19 +1000,18 @@ public class MainActivity extends Activity {
 
         new Thread(() -> {
             List<Cr3Item> found = new ArrayList<>();
+            Map<Cr3Item, String> parentMap = new HashMap<>();
             boolean ok = true;
             try {
                 String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
-                scanTreeRecursive(getContentResolver(), treeUri, rootDocId, 0, 5, found, currentScan);
+                scanTreeRecursive(getContentResolver(), treeUri, rootDocId, 0, 5, found, parentMap, currentScan);
             } catch (Exception e) {
                 ok = false;
             }
 
             if (scanSeq.get() != currentScan) return;
 
-            for (Cr3Item item : found) {
-                store.loadItemState(item);
-            }
+            store.loadItemsStateBatch(found);
 
             final boolean scanOk = ok;
             runOnUiThread(() -> {
@@ -817,11 +1027,16 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                allItems.clear();
-                allItems.addAll(found);
+                rawScannedItems.clear();
+                rawScannedItems.addAll(found);
+                itemParentKeys.clear();
+                itemParentKeys.putAll(parentMap);
+                expandedBurstGroups.clear();
+                lastSelectedGridIndex = -1;
+                rebuildPairedItems();
                 sortAllItems();
                 focusedGridIndex = allItems.isEmpty() ? -1 : 0;
-                tvFolderInfo.setText(label + " · 共 " + allItems.size() + " 張照片");
+                updateFolderInfoText(label);
 
                 if (allItems.isEmpty()) {
                     showEmptyState(true);
@@ -846,6 +1061,7 @@ public class MainActivity extends Activity {
             int depth,
             int maxDepth,
             List<Cr3Item> out,
+            Map<Cr3Item, String> parentMap,
             int expectedScanSeq) {
 
         if (scanSeq.get() != expectedScanSeq) return;
@@ -885,14 +1101,16 @@ public class MainActivity extends Activity {
                     }
                 } else if (Cr3Item.detectMediaKind(name) != null) {
                     Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
-                    out.add(new Cr3Item(docUri, name, size, mod));
+                    Cr3Item item = new Cr3Item(docUri, name, size, mod);
+                    out.add(item);
+                    parentMap.put(item, parentDocId != null ? parentDocId : "");
                 }
             }
         } catch (Exception ignored) {
         }
 
         for (String subId : subDirs) {
-            scanTreeRecursive(resolver, treeUri, subId, depth + 1, maxDepth, out, expectedScanSeq);
+            scanTreeRecursive(resolver, treeUri, subId, depth + 1, maxDepth, out, parentMap, expectedScanSeq);
         }
     }
 
@@ -977,11 +1195,68 @@ public class MainActivity extends Activity {
 
     private void applyFilter() {
         filteredItems.clear();
+        burstGroupsById.clear();
+
+        List<Cr3Item> matched = new ArrayList<>();
         for (Cr3Item item : allItems) {
             if (matchesFilter(item, filterMode)) {
+                matched.add(item);
+                if (item.smartAnalysis != null && item.smartAnalysis.burstGroupId > 0
+                        && item.smartAnalysis.burstSize >= 2) {
+                    int gId = item.smartAnalysis.burstGroupId;
+                    List<Cr3Item> g = burstGroupsById.get(gId);
+                    if (g == null) {
+                        g = new ArrayList<>();
+                        burstGroupsById.put(gId, g);
+                    }
+                    g.add(item);
+                }
+            }
+        }
+
+        boolean collapseEligible = burstStacking
+                && (filterMode == FilterMode.ALL || filterMode == FilterMode.SMART_PICK || filterMode == FilterMode.UNSENT);
+
+        if (!collapseEligible) {
+            filteredItems.addAll(matched);
+        } else {
+            Map<Integer, Cr3Item> bestByGroup = new HashMap<>();
+            for (Map.Entry<Integer, List<Cr3Item>> e : burstGroupsById.entrySet()) {
+                List<Cr3Item> group = e.getValue();
+                if (group.size() < 2) continue;
+                Cr3Item best = group.get(0);
+                int bestRank = (best.smartAnalysis != null && best.smartAnalysis.burstRank > 0)
+                        ? best.smartAnalysis.burstRank : 999;
+                for (int i = 1; i < group.size(); i++) {
+                    Cr3Item cand = group.get(i);
+                    int r = (cand.smartAnalysis != null && cand.smartAnalysis.burstRank > 0)
+                            ? cand.smartAnalysis.burstRank : 999;
+                    if (r < bestRank) {
+                        best = cand;
+                        bestRank = r;
+                    }
+                }
+                bestByGroup.put(e.getKey(), best);
+            }
+
+            Set<Integer> emittedGroups = new HashSet<>();
+            for (Cr3Item item : matched) {
+                if (item.smartAnalysis != null && item.smartAnalysis.burstGroupId > 0
+                        && item.smartAnalysis.burstSize >= 2) {
+                    int gId = item.smartAnalysis.burstGroupId;
+                    List<Cr3Item> g = burstGroupsById.get(gId);
+                    if (g != null && g.size() >= 2 && !expandedBurstGroups.contains(gId)) {
+                        if (emittedGroups.add(gId)) {
+                            Cr3Item rep = bestByGroup.get(gId);
+                            filteredItems.add(rep != null ? rep : item);
+                        }
+                        continue;
+                    }
+                }
                 filteredItems.add(item);
             }
         }
+
         if (filteredItems.isEmpty()) {
             focusedGridIndex = -1;
         } else if (focusedGridIndex < 0) {
@@ -1050,6 +1325,10 @@ public class MainActivity extends Activity {
         setChipStyle(chipUnsent, filterMode == FilterMode.UNSENT);
         setChipStyle(chipSmartPick, filterMode == FilterMode.SMART_PICK);
         setChipStyle(chipSmartFlag, filterMode == FilterMode.SMART_FLAG);
+        setChipStyle(chipBurstStack, burstStacking);
+        setChipStyle(chipPairRawJpg, pairRawJpg);
+        chipBurstStack.setText(burstStacking ? "📚 連拍折疊：開" : "📚 連拍折疊");
+        chipPairRawJpg.setText(pairRawJpg ? "RAW+JPG 合併：開" : "RAW+JPG 合併");
 
         String sendLabel = "送到 LR (" + sel + ")";
         btnSendLr.setText(sendLabel);
@@ -1229,7 +1508,7 @@ public class MainActivity extends Activity {
         loupeHistogram.setVisibility(View.GONE);
         loupeImage.setImageBitmap(null);
         currentLoupeBitmap = null;
-        releaseZebraBitmap();
+        releaseOverlayBitmap();
         currentLoupeIndex = -1;
         if (syncIdx >= 0 && syncIdx < filteredItems.size()) {
             focusedGridIndex = syncIdx;
@@ -1238,11 +1517,11 @@ public class MainActivity extends Activity {
         gridAdapter.notifyDataSetChanged();
     }
 
-    private void releaseZebraBitmap() {
-        if (currentZebraBitmap != null && !currentZebraBitmap.isRecycled()) {
-            currentZebraBitmap.recycle();
+    private void releaseOverlayBitmap() {
+        if (currentOverlayBitmap != null && !currentOverlayBitmap.isRecycled()) {
+            currentOverlayBitmap.recycle();
         }
-        currentZebraBitmap = null;
+        currentOverlayBitmap = null;
     }
 
     private void stepLoupe(int delta) {
@@ -1302,6 +1581,7 @@ public class MainActivity extends Activity {
         tvLoupeTitle.setText(item.displayName);
         tvLoupeSubtitle.setText((currentLoupeIndex + 1) + " / " + filteredItems.size()
                 + " · " + item.getFormattedSizeMb()
+                + (item.hasPairedJpg() ? " · +JPG" : "")
                 + (item.exportedJpg ? " · 已存 JPG" : "")
                 + (item.sentToLr ? " · 已送過 LR" : ""));
 
@@ -1367,7 +1647,7 @@ public class MainActivity extends Activity {
 
         Bitmap cachedThumb = thumbCache.get(uriKey);
         currentLoupeBitmap = cachedThumb;
-        releaseZebraBitmap();
+        releaseOverlayBitmap();
         loupeImage.setBitmapResetZoom(cachedThumb);
         if (showHistogram) loupeHistogram.setBitmap(cachedThumb);
 
@@ -1387,8 +1667,8 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
                             currentLoupeBitmap = preview.bitmap;
-                            if (!zebraEnabled) {
-                                releaseZebraBitmap();
+                            if (!zebraEnabled && !peakingEnabled) {
+                                releaseOverlayBitmap();
                                 loupeImage.setBitmapResetZoom(preview.bitmap);
                             } else {
                                 applyLoupeDisplayBitmap(seq);
@@ -1414,8 +1694,8 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (loupeLoadSeq.get() == seq && !isFinishing() && !isDestroyed()) {
                             currentLoupeBitmap = full.bitmap;
-                            if (!zebraEnabled) {
-                                releaseZebraBitmap();
+                            if (!zebraEnabled && !peakingEnabled) {
+                                releaseOverlayBitmap();
                                 loupeImage.setBitmapPreserveZoom(full.bitmap);
                             } else {
                                 applyLoupeDisplayBitmap(seq);
@@ -1450,23 +1730,30 @@ public class MainActivity extends Activity {
             loupeImage.setBitmapResetZoom(null);
             return;
         }
-        if (!zebraEnabled) {
-            releaseZebraBitmap();
+        if (!zebraEnabled && !peakingEnabled) {
+            releaseOverlayBitmap();
             loupeImage.setBitmapPreserveZoom(base);
             return;
         }
+        final boolean usePeaking = peakingEnabled;
         fullResExecutor.execute(() -> {
-            if (loupeLoadSeq.get() != expectedSeq || !zebraEnabled) return;
-            Bitmap zebra = HistogramView.createClippingPreview(base);
-            if (zebra == null) return;
+            if (loupeLoadSeq.get() != expectedSeq) return;
+            if (usePeaking && !peakingEnabled) return;
+            if (!usePeaking && !zebraEnabled) return;
+
+            Bitmap overlay = usePeaking
+                    ? FocusPeakingHelper.createFocusPeakingPreview(base)
+                    : HistogramView.createClippingPreview(base);
+            if (overlay == null) return;
             runOnUiThread(() -> {
-                if (loupeLoadSeq.get() != expectedSeq || !zebraEnabled || isFinishing() || isDestroyed()) {
-                    zebra.recycle();
+                boolean stillActive = usePeaking ? peakingEnabled : zebraEnabled;
+                if (loupeLoadSeq.get() != expectedSeq || !stillActive || isFinishing() || isDestroyed()) {
+                    overlay.recycle();
                     return;
                 }
-                loupeImage.setBitmapPreserveZoom(zebra);
-                releaseZebraBitmap();
-                currentZebraBitmap = zebra;
+                loupeImage.setBitmapPreserveZoom(overlay);
+                releaseOverlayBitmap();
+                currentOverlayBitmap = overlay;
             });
         });
     }
@@ -1671,7 +1958,7 @@ public class MainActivity extends Activity {
         @Override public void onMiddleClick() {
             compareActiveIsA = isA;
             refreshCompareHeaders();
-            (isA ? compareImageA : compareImageB).toggleQuickZoom();
+            toggleCompareSmartZoom(isA);
         }
         @Override public void onSideBack() { compareActiveIsA = isA; stepComparePane(isA, -1); }
         @Override public void onSideForward() { compareActiveIsA = isA; stepComparePane(isA, 1); }
@@ -1820,13 +2107,23 @@ public class MainActivity extends Activity {
             return super.dispatchKeyEvent(event);
         }
 
+        int keyCode = event.getKeyCode();
+        if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                isShiftDown = true;
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                isShiftDown = false;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
         if (event.getAction() != KeyEvent.ACTION_DOWN) {
             return super.dispatchKeyEvent(event);
         }
 
-        int keyCode = event.getKeyCode();
         boolean ctrl = event.isCtrlPressed();
         boolean shift = event.isShiftPressed();
+        isShiftDown = shift;
 
         // Global shortcuts
         if (ctrl && keyCode == KeyEvent.KEYCODE_O) {
@@ -1883,7 +2180,7 @@ public class MainActivity extends Activity {
                     toggleCompareSelection(compareActiveIsA);
                     return true;
                 case KeyEvent.KEYCODE_Z:
-                    (compareActiveIsA ? compareImageA : compareImageB).toggleQuickZoom();
+                    toggleCompareSmartZoom(compareActiveIsA);
                     return true;
                 case KeyEvent.KEYCODE_S:
                     compareSyncZoom = !compareSyncZoom;
@@ -1958,7 +2255,19 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 case KeyEvent.KEYCODE_Z:
-                    loupeImage.toggleQuickZoom();
+                    toggleLoupeSmartZoom();
+                    return true;
+                case KeyEvent.KEYCODE_F:
+                    peakingEnabled = !peakingEnabled;
+                    if (peakingEnabled) zebraEnabled = false;
+                    updateLoupeToolButtons();
+                    applyLoupeDisplayBitmap(loupeLoadSeq.get());
+                    return true;
+                case KeyEvent.KEYCODE_O:
+                    zebraEnabled = !zebraEnabled;
+                    if (zebraEnabled) peakingEnabled = false;
+                    updateLoupeToolButtons();
+                    applyLoupeDisplayBitmap(loupeLoadSeq.get());
                     return true;
                 case KeyEvent.KEYCODE_EQUALS:
                 case KeyEvent.KEYCODE_PLUS:
@@ -2075,12 +2384,17 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_SPACE:
             case KeyEvent.KEYCODE_P:
                 if (focusedGridIndex >= 0 && focusedGridIndex < filteredItems.size()) {
-                    Cr3Item item = filteredItems.get(focusedGridIndex);
-                    item.selected = !item.selected;
-                    store.saveSelected(item);
-                    updateFilterAndCounters();
-                    if (!updateVisibleGridItem(focusedGridIndex)) {
-                        gridAdapter.notifyDataSetChanged();
+                    if (shift && lastSelectedGridIndex >= 0) {
+                        selectGridRange(lastSelectedGridIndex, focusedGridIndex);
+                    } else {
+                        Cr3Item item = filteredItems.get(focusedGridIndex);
+                        item.selected = !item.selected;
+                        lastSelectedGridIndex = focusedGridIndex;
+                        store.saveSelected(item);
+                        updateFilterAndCounters();
+                        if (!updateVisibleGridItem(focusedGridIndex)) {
+                            gridAdapter.notifyDataSetChanged();
+                        }
                     }
                     return true;
                 }
@@ -2146,22 +2460,24 @@ public class MainActivity extends Activity {
         String msg =
                 "【滑鼠 / 觸控板】\n"
                 + "• 縮圖頁右鍵點擊：直接勾選 / 取消選取該張\n"
+                + "• 縮圖頁 Shift + 點擊 / Space：區間連選\n"
                 + "• 縮圖頁左鍵點擊：進入大圖對焦模式\n"
                 + "• 大圖滾輪：以游標為中心縮放 (Shift+滾輪=上下張)\n"
-                + "• 大圖中鍵點擊：快速切換 1.0x ↔ 2.5x\n"
+                + "• 大圖中鍵點擊：快速切換 1.0x ↔ 2.5x（有人臉自動對準眼睛）\n"
                 + "• 大圖右鍵點擊：勾選 / 取消選入 LR\n"
                 + "• 滑鼠側鍵 (前進/後退)：切換上下張\n"
                 + "• 放大狀態左鍵拖曳：平移畫面看準焦\n\n"
                 + "【鍵盤快捷鍵 — 縮圖頁】\n"
                 + "• 方向鍵 ↑↓←→：移動選框\n"
                 + "• Enter：開啟大圖檢查對焦\n"
-                + "• Space / P：勾選 / 取消選入 LR\n"
+                + "• Space / P：勾選 / 取消選入 LR（Shift+Space 區間連選）\n"
                 + "• 0 ～ 5：設定星等評分\n"
                 + "• Ctrl + A / Ctrl + D：全選目前篩選 / 清除勾選\n"
                 + "• F1 ～ F8：切換篩選（全部/已選/★1+/★3+/★5/未送/✨推薦/⚠異常）\n\n"
                 + "【鍵盤快捷鍵 — 大圖對焦】\n"
                 + "• ← / →（或 A / D）：上下張（放大時 A/D 平移）\n"
-                + "• Z：切換 1.0x ↔ 2.5x，+ / - 細調，R 重設\n"
+                + "• Z：切換 1.0x ↔ 2.5x（自動對準人眼），+ / - 細調，R 重設\n"
+                + "• F：開關對焦峰值（綠邊）   • O：開關過曝斑馬紋\n"
                 + "• W A S D / 方向鍵（含 Shift+左右）：放大後平移\n"
                 + "• Space / P：勾選入 LR，X / U：取消勾選\n"
                 + "• 0 ～ 5：評分，I / Tab：隱藏顯示資訊列\n"
@@ -2171,7 +2487,7 @@ public class MainActivity extends Activity {
                 + "• Tab：切換目前控制欄 A / B\n"
                 + "• ← / →：切換目前欄上下張   • Q/W：換 A  E/R：換 B\n"
                 + "• Space / P：勾選目前欄   • 0–5：評分目前欄\n"
-                + "• Z：切換 2.5x   • S：開關同步縮放\n\n"
+                + "• Z：切換 2.5x（自動對準人眼）   • S：開關同步縮放\n\n"
                 + "【全域】\n"
                 + "• Ctrl + O：開啟記憶卡   • Ctrl + I：✨ 智慧挑片\n"
                 + "• Ctrl + E：送到 LR     • H / ?：本說明\n\n"
@@ -2265,15 +2581,17 @@ public class MainActivity extends Activity {
         else rbBatch10.setChecked(true);
 
         Runnable refreshCacheInfo = () -> {
-            double mb = LightroomSender.getCacheSizeBytes(this) / (1024.0 * 1024.0);
-            tvCacheInfo.setText(String.format(Locale.US, "目前暫存空間：%.1f MB", mb));
+            double lrMb = LightroomSender.getCacheSizeBytes(this) / (1024.0 * 1024.0);
+            double thumbMb = diskThumbCache.getCacheSizeBytes() / (1024.0 * 1024.0);
+            tvCacheInfo.setText(String.format(Locale.US, "暫存：LR %.1f MB · 縮圖 %.1f MB", lrMb, thumbMb));
         };
         refreshCacheInfo.run();
 
         btnClearCache.setOnClickListener(v -> {
             LightroomSender.clearCache(this);
+            diskThumbCache.clear();
             refreshCacheInfo.run();
-            Toast.makeText(this, "已清空暫存空間", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已清空 LR 與磁碟縮圖快取", Toast.LENGTH_SHORT).show();
         });
 
         TextView btnClearHistory = dialogView.findViewById(R.id.btnClearHistory);
@@ -2554,16 +2872,54 @@ public class MainActivity extends Activity {
             holder.tvSmartBadge.setVisibility(View.GONE);
         }
 
+        if (item.smartAnalysis != null && item.smartAnalysis.burstSize >= 2
+                && item.smartAnalysis.burstGroupId > 0) {
+            final int gId = item.smartAnalysis.burstGroupId;
+            List<Cr3Item> group = burstGroupsById.get(gId);
+            int gCount = group != null ? group.size() : item.smartAnalysis.burstSize;
+            if (burstStacking && gCount >= 2) {
+                boolean expanded = expandedBurstGroups.contains(gId);
+                holder.tvBurstBadge.setVisibility(View.VISIBLE);
+                holder.tvBurstBadge.setText(expanded ? ("收合 " + gCount) : ("📚 1/" + gCount));
+                holder.tvBurstBadge.setOnClickListener(v -> {
+                    if (expandedBurstGroups.contains(gId)) {
+                        expandedBurstGroups.remove(gId);
+                    } else {
+                        expandedBurstGroups.add(gId);
+                    }
+                    applyFilter();
+                });
+                holder.tvBurstBadge.setOnLongClickListener(v -> {
+                    openBurstCompare(gId);
+                    return true;
+                });
+            } else {
+                holder.tvBurstBadge.setVisibility(View.GONE);
+                holder.tvBurstBadge.setOnClickListener(null);
+                holder.tvBurstBadge.setOnLongClickListener(null);
+            }
+        } else {
+            holder.tvBurstBadge.setVisibility(View.GONE);
+            holder.tvBurstBadge.setOnClickListener(null);
+            holder.tvBurstBadge.setOnLongClickListener(null);
+        }
+
         holder.tvFileName.setText(item.displayName);
+        holder.tvPairBadge.setVisibility(item.hasPairedJpg() ? View.VISIBLE : View.GONE);
         holder.tvCardStars.setText(item.getStarString());
         holder.tvCardExif.setText(item.metadata != null
                 ? item.metadata.shortExifSummary()
                 : item.getFormattedSizeMb());
 
         holder.btnToggleSelect.setOnClickListener(v -> {
+            if (isShiftDown && lastSelectedGridIndex >= 0) {
+                selectGridRange(lastSelectedGridIndex, position);
+                return;
+            }
             item.selected = !item.selected;
             int prevFocus = focusedGridIndex;
             focusedGridIndex = position;
+            lastSelectedGridIndex = position;
             store.saveSelected(item);
             updateFilterAndCounters();
             if (prevFocus >= 0 && prevFocus != position) updateVisibleGridItem(prevFocus);
@@ -2577,8 +2933,32 @@ public class MainActivity extends Activity {
         } else {
             holder.ivThumb.setImageBitmap(null);
             if (thumbInFlight.add(uriKey)) {
+                final String persistKey = item.getPersistKey();
                 thumbExecutor.execute(() -> {
                     try {
+                        Bitmap diskBmp = diskThumbCache.get(persistKey);
+                        if (diskBmp != null) {
+                            thumbCache.put(uriKey, diskBmp);
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                int count = gridPhotos.getChildCount();
+                                for (int i = 0; i < count; i++) {
+                                    View child = gridPhotos.getChildAt(i);
+                                    if (child != null && child.getTag() instanceof ViewHolder) {
+                                        ViewHolder vh = (ViewHolder) child.getTag();
+                                        if (uriKey.equals(vh.ivThumb.getTag())) {
+                                            vh.ivThumb.setImageBitmap(diskBmp);
+                                            if (item.metadata != null) {
+                                                vh.tvCardExif.setText(item.metadata.shortExifSummary());
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                            });
+                            return;
+                        }
+
                         Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
                                 getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 440);
                         if (res != null) {
@@ -2586,10 +2966,10 @@ public class MainActivity extends Activity {
                             item.metaLoaded = true;
                             if (res.bitmap != null) {
                                 thumbCache.put(uriKey, res.bitmap);
+                                diskThumbCache.put(persistKey, res.bitmap);
                             }
                             runOnUiThread(() -> {
                                 if (isFinishing() || isDestroyed()) return;
-                                int first = gridPhotos.getFirstVisiblePosition();
                                 int count = gridPhotos.getChildCount();
                                 for (int i = 0; i < count; i++) {
                                     View child = gridPhotos.getChildAt(i);
@@ -2670,14 +3050,21 @@ public class MainActivity extends Activity {
                         int idx = holder.boundPosition;
                         if ((btn & MotionEvent.BUTTON_SECONDARY) != 0) {
                             if (idx >= 0 && idx < filteredItems.size()) {
-                                Cr3Item target = filteredItems.get(idx);
-                                target.selected = !target.selected;
-                                int prevFocus = focusedGridIndex;
-                                focusedGridIndex = idx;
-                                store.saveSelected(target);
-                                updateFilterAndCounters();
-                                if (prevFocus >= 0 && prevFocus != idx) updateVisibleGridItem(prevFocus);
-                                if (!updateVisibleGridItem(idx)) notifyDataSetChanged();
+                                boolean shiftHeld = isShiftDown
+                                        || (event.getMetaState() & KeyEvent.META_SHIFT_ON) != 0;
+                                if (shiftHeld && lastSelectedGridIndex >= 0) {
+                                    selectGridRange(lastSelectedGridIndex, idx);
+                                } else {
+                                    Cr3Item target = filteredItems.get(idx);
+                                    target.selected = !target.selected;
+                                    int prevFocus = focusedGridIndex;
+                                    focusedGridIndex = idx;
+                                    lastSelectedGridIndex = idx;
+                                    store.saveSelected(target);
+                                    updateFilterAndCounters();
+                                    if (prevFocus >= 0 && prevFocus != idx) updateVisibleGridItem(prevFocus);
+                                    if (!updateVisibleGridItem(idx)) notifyDataSetChanged();
+                                }
                             }
                         } else if ((btn & MotionEvent.BUTTON_BACK) != 0) {
                             moveGridFocus(-1);
@@ -2708,7 +3095,9 @@ public class MainActivity extends Activity {
         final TextView tvSelectBadge;
         final TextView tvSentBadge;
         final TextView tvSmartBadge;
+        final TextView tvBurstBadge;
         final TextView tvFileName;
+        final TextView tvPairBadge;
         final TextView tvCardStars;
         final TextView tvCardExif;
         int boundPosition = -1;
@@ -2723,7 +3112,9 @@ public class MainActivity extends Activity {
             tvSelectBadge = root.findViewById(R.id.tvSelectBadge);
             tvSentBadge = root.findViewById(R.id.tvSentBadge);
             tvSmartBadge = root.findViewById(R.id.tvSmartBadge);
+            tvBurstBadge = root.findViewById(R.id.tvBurstBadge);
             tvFileName = root.findViewById(R.id.tvFileName);
+            tvPairBadge = root.findViewById(R.id.tvPairBadge);
             tvCardStars = root.findViewById(R.id.tvCardStars);
             tvCardExif = root.findViewById(R.id.tvCardExif);
         }

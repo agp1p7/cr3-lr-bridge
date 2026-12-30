@@ -14,6 +14,7 @@ public final class SmartCullMetricsTest {
         testSharpnessAndExposure();
         testEventPortraitBurst();
         testStreetSceneRanking();
+        testFaceEyeCoordinates();
         System.out.println("ALL SmartCullMetricsTest ASSERTIONS PASSED!");
     }
 
@@ -156,6 +157,25 @@ public final class SmartCullMetricsTest {
                 "sharp street recommended, got " + sharpStreet.verdict);
         assertTrue(blurryStreet.verdict == SmartCullMetrics.CullVerdict.BLURRY,
                 "blurry street flagged blurry, got " + blurryStreet.verdict);
+    }
+
+    private static void testFaceEyeCoordinates() {
+        SmartCullMetrics.PhotoAnalysis withFace = new SmartCullMetrics.PhotoAnalysis();
+        List<SmartCullMetrics.FaceMetric> faces = new ArrayList<>();
+        // Larger primary face around x=200..400 (center 300/1000=0.30), y=100..300 (eye-line 176/800=0.22)
+        faces.add(new SmartCullMetrics.FaceMetric(200, 100, 400, 300, 0.9f, 0.7f));
+        // Smaller secondary face
+        faces.add(new SmartCullMetrics.FaceMetric(600, 200, 700, 300, 0.8f, 0.5f));
+        SmartCullMetrics.populateFaceMetrics(withFace, faces, 1000, 800);
+        assertTrue(withFace.primaryFaceCenterX > 0.29f && withFace.primaryFaceCenterX < 0.31f,
+                "face centerX expected ~0.30, got " + withFace.primaryFaceCenterX);
+        assertTrue(withFace.primaryFaceCenterY > 0.21f && withFace.primaryFaceCenterY < 0.23f,
+                "face eye-line Y expected ~0.22, got " + withFace.primaryFaceCenterY);
+
+        SmartCullMetrics.PhotoAnalysis noFace = new SmartCullMetrics.PhotoAnalysis();
+        SmartCullMetrics.populateFaceMetrics(noFace, new ArrayList<>(), 1000, 800);
+        assertTrue(noFace.primaryFaceCenterX == -1f && noFace.primaryFaceCenterY == -1f,
+                "no-face coordinates must reset to -1f");
     }
 
     private static void assertTrue(boolean cond, String msg) {

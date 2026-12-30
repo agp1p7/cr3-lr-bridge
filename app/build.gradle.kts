@@ -10,8 +10,8 @@ android {
         applicationId = "com.cr3bridge.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.1"
+        versionCode = 7
+        versionName = "3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -37,7 +37,12 @@ android {
 
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.getByName("release")
         }
     }

@@ -63,6 +63,8 @@ public final class SmartCullMetrics {
         public double sceneSharpness;
         public double primaryFaceSharpness;
         public int primaryFaceCount;
+        public float primaryFaceCenterX = -1f; // normalized 0..1 eye-line center, -1 if unavailable
+        public float primaryFaceCenterY = -1f;
         public float minEyeOpenProb = -1f;
         public float avgSmileProb = -1f;
         public double highlightClipRatio;
@@ -235,6 +237,8 @@ public final class SmartCullMetrics {
     }
 
     public static void populateFaceMetrics(PhotoAnalysis out, List<FaceMetric> faces, int frameW, int frameH) {
+        out.primaryFaceCenterX = -1f;
+        out.primaryFaceCenterY = -1f;
         if (faces == null || faces.isEmpty()) {
             out.primaryFaceCount = 0;
             out.primaryFaceSharpness = 0.0;
@@ -258,10 +262,14 @@ public final class SmartCullMetrics {
         }
         if (primary.isEmpty()) {
             out.primaryFaceCount = 0;
+            out.primaryFaceSharpness = 0.0;
+            out.minEyeOpenProb = -1f;
+            out.avgSmileProb = -1f;
             return;
         }
 
         out.primaryFaceCount = primary.size();
+        FaceMetric best = primary.get(0);
         double sharpSum = 0.0;
         float minEye = 2.0f;
         boolean hasEye = false;
@@ -269,6 +277,9 @@ public final class SmartCullMetrics {
         int smileCount = 0;
 
         for (FaceMetric f : primary) {
+            if (f.area() > best.area()) {
+                best = f;
+            }
             sharpSum += f.faceSharpness;
             if (f.eyeOpenProb >= 0f) {
                 hasEye = true;
@@ -279,6 +290,11 @@ public final class SmartCullMetrics {
                 smileCount++;
             }
         }
+
+        float cx = ((best.left + best.right) * 0.5f) / Math.max(1f, (float) frameW);
+        float cy = (best.top + (best.bottom - best.top) * 0.38f) / Math.max(1f, (float) frameH);
+        out.primaryFaceCenterX = (float) clamp01(cx);
+        out.primaryFaceCenterY = (float) clamp01(cy);
 
         out.primaryFaceSharpness = sharpSum / primary.size();
         out.minEyeOpenProb = hasEye ? minEye : -1f;

@@ -205,10 +205,32 @@ public class ZoomableImageView extends ImageView {
     }
 
     public void toggleQuickZoom() {
+        toggleQuickZoom(0.5f, 0.5f);
+    }
+
+    public void toggleQuickZoom(float normX, float normY) {
         if (minScale <= 0f || getDrawable() == null) return;
+        int vw = getWidth();
+        int vh = getHeight();
+        if (vw <= 0 || vh <= 0) return;
+
         if (getRelativeZoom() < 1.8f) {
-            float factor = (minScale * 2.5f) / getMatrixScale();
-            zoomBy(factor, getWidth() * 0.5f, getHeight() * 0.5f);
+            float cx = Math.max(0f, Math.min(1f, normX));
+            float cy = Math.max(0f, Math.min(1f, normY));
+            fitToCenter();
+            float targetRel = Math.min(MAX_ZOOM_MULT, 2.5f);
+            matrix.postScale(targetRel, targetRel, vw * 0.5f, vh * 0.5f);
+            currentScale = minScale * targetRel;
+            RectF newRect = getDisplayRect();
+            if (newRect != null) {
+                float desiredX = newRect.left + cx * newRect.width();
+                float desiredY = newRect.top + cy * newRect.height();
+                matrix.postTranslate(vw * 0.5f - desiredX, vh * 0.5f - desiredY);
+            }
+            clampTranslation();
+            setImageMatrix(matrix);
+            notifyZoom();
+            emitTransformSync();
         } else {
             resetZoom();
         }
