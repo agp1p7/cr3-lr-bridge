@@ -233,5 +233,16 @@
                 android:textColor="@color/terracotta_red"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/btnClearHistory"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:gravity="center"
+            android:text="清除歷史評分 / AI 快取紀錄"
+            android:textColor="@color/terracotta_red"
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

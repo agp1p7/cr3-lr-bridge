@@ -115,8 +115,8 @@ public final class SmartCuller {
         SmartCullMetrics.PhotoAnalysis out = new SmartCullMetrics.PhotoAnalysis();
         out.index = index;
 
-        Cr3BitmapDecoder.DecodedPreview preview = Cr3BitmapDecoder.decodePreview(
-                resolver, item.safUri, item.fileSize, item.metadata, false, 1024);
+        Cr3BitmapDecoder.DecodedPreview preview = Cr3BitmapDecoder.decodePreviewForKind(
+                resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 1024);
 
         if (preview != null && preview.metadata != null) {
             item.metadata = preview.metadata;

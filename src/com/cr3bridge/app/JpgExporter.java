@@ -3,6 +3,9 @@ package com.cr3bridge.app;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.media.ExifInterface;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -10,19 +13,25 @@ import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Losslessly extracts embedded full-res Track-1 JPEG (fallback: PRVW / THMB) from Canon .CR3
- * files and writes them directly into Android Gallery (Pictures/CR3Bridge) with zero re-encoding.
+ * Losslessly extracts embedded full-res Track-1 JPEG (with EXIF orientation patch if missing)
+ * from Canon .CR3 files (and copies .JPG or converts .CR2/.HIF) into Pictures/CR3Bridge,
+ * supporting cancellation and duplicate prevention.
  */
 public final class JpgExporter {
 
@@ -35,8 +44,11 @@ public final class JpgExporter {
 
     public static final class ExportResult {
         public int exportedCount;
+        public int skippedCount;
         public int failedCount;
+        public boolean cancelled;
         public String lastError = "";
+        public final List<Cr3Item> touchedItems = new ArrayList<>();
     }
 
     private JpgExporter() {
@@ -45,6 +57,7 @@ public final class JpgExporter {
     public static ExportResult exportItemsToGallery(
             Context context,
             List<Cr3Item> items,
+            AtomicBoolean cancelFlag,
             ProgressCallback callback) {
 
         ExportResult result = new ExportResult();
@@ -54,15 +67,27 @@ public final class JpgExporter {
         int total = items.size();
 
         for (int i = 0; i < total; i++) {
+            if (cancelFlag != null && cancelFlag.get()) {
+                result.cancelled = true;
+                break;
+            }
             Cr3Item item = items.get(i);
             if (callback != null) {
                 callback.onProgress(i, total, item.displayName);
             }
             try {
-                byte[] jpegBytes = extractBestJpeg(resolver, item);
                 String jpgName = toJpgFileName(item.displayName);
-                saveJpegToGallery(context, resolver, jpgName, jpegBytes);
-                result.exportedCount++;
+                if (alreadyExistsInGallery(resolver, jpgName)) {
+                    item.exportedJpg = true;
+                    result.touchedItems.add(item);
+                    result.skippedCount++;
+                } else {
+                    byte[] jpegBytes = loadOrExtractJpeg(context, resolver, item);
+                    saveJpegToGallery(context, resolver, jpgName, jpegBytes);
+                    item.exportedJpg = true;
+                    result.touchedItems.add(item);
+                    result.exportedCount++;
+                }
             } catch (Exception e) {
                 result.failedCount++;
                 result.lastError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -74,7 +99,65 @@ public final class JpgExporter {
         return result;
     }
 
-    private static byte[] extractBestJpeg(ContentResolver resolver, Cr3Item item) throws IOException {
+    private static boolean alreadyExistsInGallery(ContentResolver resolver, String jpgName) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            String[] proj = new String[]{MediaStore.Images.Media._ID};
+            String sel = MediaStore.Images.Media.DISPLAY_NAME + " = ? AND "
+                    + MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?";
+            String[] args = new String[]{jpgName, "%" + SUB_FOLDER + "%"};
+            try (Cursor c = resolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, sel, args, null)) {
+                return c != null && c.moveToFirst();
+            } catch (Exception e) {
+                return false;
+            }
+        } else {
+            File outFile = new File(
+                    new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), SUB_FOLDER),
+                    jpgName);
+            return outFile.exists() && outFile.length() > 0;
+        }
+    }
+
+    private static byte[] loadOrExtractJpeg(
+            Context context, ContentResolver resolver, Cr3Item item) throws IOException {
+        if (item.mediaKind == Cr3Item.MediaKind.JPG) {
+            return copyAllBytes(resolver, item.safUri);
+        }
+        if (item.mediaKind == Cr3Item.MediaKind.CR2 || item.mediaKind == Cr3Item.MediaKind.HIF) {
+            Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
+                    resolver, item.safUri, item.fileSize, item.mediaKind, item.metadata, true, 4096);
+            if (res == null || res.bitmap == null) {
+                throw new IOException("無法解碼影像：" + item.displayName);
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try {
+                res.bitmap.compress(Bitmap.CompressFormat.JPEG, 95, baos);
+            } finally {
+                res.bitmap.recycle();
+            }
+            return baos.toByteArray();
+        }
+        return extractBestCr3Jpeg(context, resolver, item);
+    }
+
+    private static byte[] copyAllBytes(ContentResolver resolver, Uri uri) throws IOException {
+        try (InputStream in = resolver.openInputStream(uri);
+             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            if (in == null) throw new IOException("無法開啟檔案串流");
+            byte[] buf = new byte[128 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+            return baos.toByteArray();
+        }
+    }
+
+    private static byte[] extractBestCr3Jpeg(
+            Context context, ContentResolver resolver, Cr3Item item) throws IOException {
+        byte[] data;
+        int cr3Orientation = 1;
         try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(item.safUri, "r")) {
             if (pfd == null) {
                 throw new IOException("無法開啟檔案：" + item.displayName);
@@ -88,6 +171,7 @@ public final class JpgExporter {
                     item.metadata = meta;
                     item.metaLoaded = true;
                 }
+                cr3Orientation = meta.orientation;
 
                 long offset = -1;
                 int length = 0;
@@ -106,14 +190,59 @@ public final class JpgExporter {
                     throw new IOException("找不到內嵌 JPG：" + item.displayName);
                 }
 
-                byte[] data = new byte[length];
+                data = new byte[length];
                 ByteBuffer buf = ByteBuffer.wrap(data);
                 ch.position(offset);
                 while (buf.hasRemaining()) {
                     int n = ch.read(buf);
                     if (n < 0) break;
                 }
-                return data;
+            }
+        }
+
+        if (cr3Orientation >= 2 && cr3Orientation <= 8) {
+            data = patchOrientationIfMissing(context, data, cr3Orientation);
+        }
+        return data;
+    }
+
+    private static byte[] patchOrientationIfMissing(Context context, byte[] jpegBytes, int targetOrientation) {
+        try {
+            ExifInterface probe = new ExifInterface(new ByteArrayInputStream(jpegBytes));
+            int existing = probe.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED);
+            if (existing != ExifInterface.ORIENTATION_UNDEFINED
+                    && existing != ExifInterface.ORIENTATION_NORMAL) {
+                return jpegBytes;
+            }
+        } catch (Exception ignored) {
+            // Attempt temp-file patch below
+        }
+
+        File tmp = null;
+        try {
+            tmp = File.createTempFile("cr3_orient_", ".jpg", context.getCacheDir());
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(jpegBytes);
+            }
+            ExifInterface exif = new ExifInterface(tmp.getAbsolutePath());
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, String.valueOf(targetOrientation));
+            exif.saveAttributes();
+            try (FileInputStream fis = new FileInputStream(tmp);
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream((int) tmp.length())) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                }
+                return baos.toByteArray();
+            }
+        } catch (Exception ignored) {
+            return jpegBytes;
+        } finally {
+            if (tmp != null) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
             }
         }
     }
@@ -169,14 +298,18 @@ public final class JpgExporter {
         }
     }
 
-    private static String toJpgFileName(String cr3Name) {
-        if (cr3Name == null || cr3Name.isEmpty()) {
+    private static String toJpgFileName(String srcName) {
+        if (srcName == null || srcName.isEmpty()) {
             return "export_" + System.currentTimeMillis() + ".jpg";
         }
-        String lower = cr3Name.toLowerCase(Locale.US);
-        if (lower.endsWith(".cr3")) {
-            return cr3Name.substring(0, cr3Name.length() - 4) + ".jpg";
+        String lower = srcName.toLowerCase(Locale.US);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return srcName;
         }
-        return cr3Name + ".jpg";
+        int dot = srcName.lastIndexOf('.');
+        if (dot > 0) {
+            return srcName.substring(0, dot) + ".jpg";
+        }
+        return srcName + ".jpg";
     }
 }

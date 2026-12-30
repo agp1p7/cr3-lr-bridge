@@ -5,13 +5,20 @@ import android.net.Uri;
 import java.util.Locale;
 
 /**
- * Represents one Canon .CR3 image found via Android Storage Access Framework (SAF).
+ * Represents one camera image (Canon .CR3, .CR2, .JPG/.JPEG, .HIF/.HEIF)
+ * found via Android Storage Access Framework (SAF).
  */
 public final class Cr3Item {
+
+    public enum MediaKind {
+        CR3, CR2, JPG, HIF
+    }
+
     public final Uri safUri;
     public final String displayName;
     public final long fileSize;
     public final long lastModified;
+    public final MediaKind mediaKind;
 
     public volatile Cr3Parser.Cr3Metadata metadata;
     public volatile boolean metaLoaded = false;
@@ -20,12 +27,25 @@ public final class Cr3Item {
     public int rating = 0; // 0..5
     public boolean selected = false;
     public boolean sentToLr = false;
+    public boolean exportedJpg = false;
 
     public Cr3Item(Uri safUri, String displayName, long fileSize, long lastModified) {
         this.safUri = safUri;
         this.displayName = displayName;
         this.fileSize = fileSize;
         this.lastModified = lastModified;
+        MediaKind detected = detectMediaKind(displayName);
+        this.mediaKind = detected != null ? detected : MediaKind.CR3;
+    }
+
+    public static MediaKind detectMediaKind(String name) {
+        if (name == null) return null;
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.endsWith(".cr3")) return MediaKind.CR3;
+        if (lower.endsWith(".cr2")) return MediaKind.CR2;
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return MediaKind.JPG;
+        if (lower.endsWith(".hif") || lower.endsWith(".heif") || lower.endsWith(".heic")) return MediaKind.HIF;
+        return null;
     }
 
     public String getPersistKey() {

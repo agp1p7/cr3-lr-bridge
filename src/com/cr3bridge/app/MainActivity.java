@@ -2,10 +2,10 @@ package com.cr3bridge.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.ProgressDialog;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.util.DisplayMetrics;
 import android.util.LruCache;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -27,6 +28,8 @@ import android.widget.BaseAdapter;
 import android.widget.CheckBox;
 import android.widget.GridView;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -142,6 +145,10 @@ public class MainActivity extends Activity {
     private TextView btnComparePrevB;
     private TextView btnCompareNextB;
     private TextView btnCompareSelectB;
+    private TextView tvCompareInfoA;
+    private TextView tvCompareInfoB;
+    private TextView btnCompareStarA;
+    private TextView btnCompareStarB;
 
     private GridAdapter gridAdapter;
     private int gridCols = 4;
@@ -151,6 +158,7 @@ public class MainActivity extends Activity {
     private int currentLoupeIndex = -1;
     private int compareIndexA = -1;
     private int compareIndexB = -1;
+    private boolean compareActiveIsA = true;
     private boolean compareSyncZoom = true;
     private boolean hudVisible = true;
     private Bitmap currentLoupeBitmap = null;
@@ -349,6 +357,10 @@ public class MainActivity extends Activity {
         btnComparePrevB = findViewById(R.id.btnComparePrevB);
         btnCompareNextB = findViewById(R.id.btnCompareNextB);
         btnCompareSelectB = findViewById(R.id.btnCompareSelectB);
+        tvCompareInfoA = findViewById(R.id.tvCompareInfoA);
+        tvCompareInfoB = findViewById(R.id.tvCompareInfoB);
+        btnCompareStarA = findViewById(R.id.btnCompareStarA);
+        btnCompareStarB = findViewById(R.id.btnCompareStarB);
 
         ratingButtons = new TextView[]{
                 findViewById(R.id.btnRate0),
@@ -510,12 +522,14 @@ public class MainActivity extends Activity {
             compareImageA.resetZoom();
             if (!compareSyncZoom) compareImageB.resetZoom();
         });
-        btnComparePrevA.setOnClickListener(v -> stepComparePane(true, -1));
-        btnCompareNextA.setOnClickListener(v -> stepComparePane(true, 1));
-        btnCompareSelectA.setOnClickListener(v -> toggleCompareSelection(true));
-        btnComparePrevB.setOnClickListener(v -> stepComparePane(false, -1));
-        btnCompareNextB.setOnClickListener(v -> stepComparePane(false, 1));
-        btnCompareSelectB.setOnClickListener(v -> toggleCompareSelection(false));
+        btnComparePrevA.setOnClickListener(v -> { compareActiveIsA = true; stepComparePane(true, -1); });
+        btnCompareNextA.setOnClickListener(v -> { compareActiveIsA = true; stepComparePane(true, 1); });
+        btnCompareSelectA.setOnClickListener(v -> { compareActiveIsA = true; toggleCompareSelection(true); });
+        btnComparePrevB.setOnClickListener(v -> { compareActiveIsA = false; stepComparePane(false, -1); });
+        btnCompareNextB.setOnClickListener(v -> { compareActiveIsA = false; stepComparePane(false, 1); });
+        btnCompareSelectB.setOnClickListener(v -> { compareActiveIsA = false; toggleCompareSelection(false); });
+        btnCompareStarA.setOnClickListener(v -> { compareActiveIsA = true; cycleCompareRating(true); });
+        btnCompareStarB.setOnClickListener(v -> { compareActiveIsA = false; cycleCompareRating(false); });
 
         compareImageA.setOnTransformSyncListener((rel, nx, ny) -> {
             if (compareSyncZoom && isCompareOpen()) {
@@ -771,14 +785,14 @@ public class MainActivity extends Activity {
     private void scanSafFolder(Uri treeUri, String label, boolean silentOnFailure) {
         final int currentScan = scanSeq.incrementAndGet();
         scanningOverlay.setVisibility(View.VISIBLE);
-        tvScanningStatus.setText("正在掃描 " + label + " 中的 .CR3 ...");
+        tvScanningStatus.setText("正在掃描 " + label + " 中的照片（CR3/CR2/JPG/HIF）...");
 
         new Thread(() -> {
             List<Cr3Item> found = new ArrayList<>();
             boolean ok = true;
             try {
                 String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
-                scanTreeRecursive(getContentResolver(), treeUri, rootDocId, 0, 2, found, currentScan);
+                scanTreeRecursive(getContentResolver(), treeUri, rootDocId, 0, 5, found, currentScan);
             } catch (Exception e) {
                 ok = false;
             }
@@ -791,6 +805,7 @@ public class MainActivity extends Activity {
 
             final boolean scanOk = ok;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 scanningOverlay.setVisibility(View.GONE);
                 if (!scanOk) {
                     if (!silentOnFailure) {
@@ -806,13 +821,13 @@ public class MainActivity extends Activity {
                 allItems.addAll(found);
                 sortAllItems();
                 focusedGridIndex = allItems.isEmpty() ? -1 : 0;
-                tvFolderInfo.setText(label + " · 共 " + allItems.size() + " 張 CR3");
+                tvFolderInfo.setText(label + " · 共 " + allItems.size() + " 張照片");
 
                 if (allItems.isEmpty()) {
                     showEmptyState(true);
                     if (!silentOnFailure) {
                         Toast.makeText(MainActivity.this,
-                                "資料夾中找不到 .CR3 檔案（請試著選到 DCIM 或 100CANON）",
+                                "資料夾中找不到支援的照片（CR3 / CR2 / JPG / HIF）",
                                 Toast.LENGTH_LONG).show();
                     }
                 } else {
@@ -868,7 +883,7 @@ public class MainActivity extends Activity {
                     if (depth < maxDepth) {
                         subDirs.add(docId);
                     }
-                } else if (name.toLowerCase(Locale.US).endsWith(".cr3")) {
+                } else if (Cr3Item.detectMediaKind(name) != null) {
                     Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
                     out.add(new Cr3Item(docUri, name, size, mod));
                 }
@@ -888,7 +903,8 @@ public class MainActivity extends Activity {
             for (Cr3Item item : snapshot) {
                 if (scanSeq.get() != expectedScanSeq) return;
                 if (!item.metaLoaded) {
-                    item.metadata = Cr3BitmapDecoder.readMetadata(getContentResolver(), item.safUri, item.fileSize);
+                    item.metadata = Cr3BitmapDecoder.readMetadataForKind(
+                            getContentResolver(), item.safUri, item.fileSize, item.mediaKind);
                     item.metaLoaded = true;
                     loadedSinceRefresh++;
                     if (loadedSinceRefresh >= 30) {
@@ -1108,12 +1124,10 @@ public class MainActivity extends Activity {
         Collections.sort(itemsSnapshot, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
-        ProgressDialog progress = new ProgressDialog(this);
-        progress.setTitle("✨ 正在智慧分析照片");
-        progress.setMessage("初始化人臉與銳利度引擎... (0 / " + itemsSnapshot.size() + ")");
-        progress.setCancelable(true);
-        progress.setOnCancelListener(dialog -> cancelled.set(true));
-        progress.show();
+        DarkProgressHandle progress = showDarkProgressDialog(
+                "✨ 正在智慧分析照片",
+                "初始化人臉與銳利度引擎... (0 / " + itemsSnapshot.size() + ")",
+                () -> cancelled.set(true));
 
         new Thread(() -> {
             try {
@@ -1124,14 +1138,12 @@ public class MainActivity extends Activity {
                         keepPerBurst,
                         cancelled,
                         (completed, total, fileName) -> runOnUiThread(() -> {
-                            if (progress.isShowing()) {
-                                progress.setMessage("分析中 " + completed + " / " + total + " · " + fileName);
-                            }
+                            progress.update(completed, total, "分析中 " + completed + " / " + total + " · " + fileName);
                         }));
 
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (progress.isShowing()) progress.dismiss();
+                    progress.dismiss();
                     if (cancelled.get() || summary == null) {
                         Toast.makeText(MainActivity.this, "已取消智慧分析", Toast.LENGTH_SHORT).show();
                         return;
@@ -1174,7 +1186,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (progress.isShowing()) progress.dismiss();
+                    progress.dismiss();
                     Toast.makeText(MainActivity.this,
                             "智慧分析失敗：" + e.getMessage(),
                             Toast.LENGTH_LONG).show();
@@ -1277,7 +1289,10 @@ public class MainActivity extends Activity {
         }
         store.saveRating(item);
         updateFilterAndCounters();
-        gridAdapter.notifyDataSetChanged();
+        int idx = filteredItems.indexOf(item);
+        if (idx >= 0 && !updateVisibleGridItem(idx)) {
+            gridAdapter.notifyDataSetChanged();
+        }
     }
 
     private void refreshLoupeHud() {
@@ -1287,6 +1302,7 @@ public class MainActivity extends Activity {
         tvLoupeTitle.setText(item.displayName);
         tvLoupeSubtitle.setText((currentLoupeIndex + 1) + " / " + filteredItems.size()
                 + " · " + item.getFormattedSizeMb()
+                + (item.exportedJpg ? " · 已存 JPG" : "")
                 + (item.sentToLr ? " · 已送過 LR" : ""));
 
         if (item.selected) {
@@ -1359,8 +1375,8 @@ public class MainActivity extends Activity {
         fullResExecutor.execute(() -> {
             if (loupeLoadSeq.get() != seq) return;
 
-            Cr3BitmapDecoder.DecodedPreview preview = Cr3BitmapDecoder.decodePreview(
-                    getContentResolver(), item.safUri, item.fileSize, item.metadata, false, 1600);
+            Cr3BitmapDecoder.DecodedPreview preview = Cr3BitmapDecoder.decodePreviewForKind(
+                    getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 1600);
             if (preview != null) {
                 item.metadata = preview.metadata;
                 item.metaLoaded = true;
@@ -1391,8 +1407,8 @@ public class MainActivity extends Activity {
 
             if (item.metadata != null && item.metadata.fullJpegOffset >= 0 && item.metadata.fullJpegLength > 0
                     && (preview == null || !preview.isFullRes)) {
-                Cr3BitmapDecoder.DecodedPreview full = Cr3BitmapDecoder.decodePreview(
-                        getContentResolver(), item.safUri, item.fileSize, item.metadata, true, 3200);
+                Cr3BitmapDecoder.DecodedPreview full = Cr3BitmapDecoder.decodePreviewForKind(
+                        getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, true, 3200);
                 if (full != null && full.bitmap != null && loupeLoadSeq.get() == seq) {
                     loupeCache.put(uriKey, full.bitmap);
                     runOnUiThread(() -> {
@@ -1473,8 +1489,8 @@ public class MainActivity extends Activity {
                 if (!isLoupeOpen() && !isCompareOpen()) return;
                 String key = neighbor.safUri.toString();
                 if (loupeCache.get(key) != null) continue;
-                Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreview(
-                        getContentResolver(), neighbor.safUri, neighbor.fileSize, neighbor.metadata, true, 3200);
+                Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
+                        getContentResolver(), neighbor.safUri, neighbor.fileSize, neighbor.mediaKind, neighbor.metadata, true, 3200);
                 if (res != null) {
                     neighbor.metadata = res.metadata;
                     neighbor.metaLoaded = true;
@@ -1542,25 +1558,67 @@ public class MainActivity extends Activity {
         store.saveSelected(item);
         refreshCompareHeaders();
         updateFilterAndCounters();
-        gridAdapter.notifyDataSetChanged();
+        if (!updateVisibleGridItem(idx)) gridAdapter.notifyDataSetChanged();
         if (isLoupeOpen()) refreshLoupeHud();
+    }
+
+    private void cycleCompareRating(boolean isA) {
+        int idx = isA ? compareIndexA : compareIndexB;
+        if (idx < 0 || idx >= filteredItems.size()) return;
+        Cr3Item item = filteredItems.get(idx);
+        item.rating = (item.rating + 1) % 6;
+        store.saveRating(item);
+        refreshCompareHeaders();
+        updateFilterAndCounters();
+        if (!updateVisibleGridItem(idx)) gridAdapter.notifyDataSetChanged();
+    }
+
+    private void setCompareRating(boolean isA, int rating) {
+        int idx = isA ? compareIndexA : compareIndexB;
+        if (idx < 0 || idx >= filteredItems.size()) return;
+        Cr3Item item = filteredItems.get(idx);
+        item.rating = (rating > 0 && item.rating == rating) ? 0 : rating;
+        store.saveRating(item);
+        refreshCompareHeaders();
+        updateFilterAndCounters();
+        if (!updateVisibleGridItem(idx)) gridAdapter.notifyDataSetChanged();
     }
 
     private void refreshCompareHeaders() {
         if (compareIndexA >= 0 && compareIndexA < filteredItems.size()) {
             Cr3Item a = filteredItems.get(compareIndexA);
-            tvCompareTitleA.setText("A · " + a.displayName + (a.rating > 0 ? " " + a.getStarString() : ""));
+            tvCompareTitleA.setText((compareActiveIsA ? "▶ A · " : "A · ") + a.displayName
+                    + (a.rating > 0 ? " " + a.getStarString() : ""));
+            tvCompareTitleA.setTextColor(getColor(compareActiveIsA ? R.color.warm_amber : R.color.ivory_text));
             btnCompareSelectA.setBackgroundResource(a.selected ? R.drawable.bg_btn_primary : R.drawable.bg_btn_secondary);
             btnCompareSelectA.setTextColor(getColor(a.selected ? R.color.vinyl_black : R.color.ivory_text));
             btnCompareSelectA.setText(a.selected ? "✓ 已選 A" : "○ 選 A");
+            tvCompareInfoA.setText(buildCompareInfoText(a));
+            btnCompareStarA.setText(a.rating + "★");
         }
         if (compareIndexB >= 0 && compareIndexB < filteredItems.size()) {
             Cr3Item b = filteredItems.get(compareIndexB);
-            tvCompareTitleB.setText("B · " + b.displayName + (b.rating > 0 ? " " + b.getStarString() : ""));
+            tvCompareTitleB.setText((!compareActiveIsA ? "▶ B · " : "B · ") + b.displayName
+                    + (b.rating > 0 ? " " + b.getStarString() : ""));
+            tvCompareTitleB.setTextColor(getColor(!compareActiveIsA ? R.color.warm_amber : R.color.ivory_text));
             btnCompareSelectB.setBackgroundResource(b.selected ? R.drawable.bg_btn_primary : R.drawable.bg_btn_secondary);
             btnCompareSelectB.setTextColor(getColor(b.selected ? R.color.vinyl_black : R.color.ivory_text));
             btnCompareSelectB.setText(b.selected ? "✓ 已選 B" : "○ 選 B");
+            tvCompareInfoB.setText(buildCompareInfoText(b));
+            btnCompareStarB.setText(b.rating + "★");
         }
+    }
+
+    private String buildCompareInfoText(Cr3Item item) {
+        String exif = item.metadata != null ? item.metadata.shortExifSummary() : item.getFormattedSizeMb();
+        if (item.smartAnalysis != null && item.smartAnalysis.detailSummary != null
+                && !item.smartAnalysis.detailSummary.isEmpty()) {
+            return exif + "\n" + item.smartAnalysis.detailSummary;
+        }
+        if (item.smartAnalysis != null && item.smartAnalysis.finalScore > 0) {
+            return exif + "  ·  AI " + item.smartAnalysis.finalScore + " 分";
+        }
+        return exif;
     }
 
     private void loadComparePane(boolean isA, int index) {
@@ -1581,8 +1639,8 @@ public class MainActivity extends Activity {
 
         ExecutorService exec = isA ? fullResExecutor : preloadExecutor;
         exec.execute(() -> {
-            Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreview(
-                    getContentResolver(), item.safUri, item.fileSize, item.metadata, true, 2400);
+            Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
+                    getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, true, 2400);
             if (res != null && res.bitmap != null) {
                 item.metadata = res.metadata;
                 item.metaLoaded = true;
@@ -1591,6 +1649,7 @@ public class MainActivity extends Activity {
                     int current = isA ? compareSeqA.get() : compareSeqB.get();
                     if (current == seq && isCompareOpen() && !isFinishing() && !isDestroyed()) {
                         view.setBitmapPreserveZoom(res.bitmap);
+                        refreshCompareHeaders();
                     }
                 });
             }
@@ -1604,16 +1663,89 @@ public class MainActivity extends Activity {
             this.isA = isA;
         }
 
-        @Override public void onSwipeNext() { stepComparePane(isA, 1); }
-        @Override public void onSwipePrev() { stepComparePane(isA, -1); }
-        @Override public void onSingleTap() {}
+        @Override public void onSwipeNext() { compareActiveIsA = isA; stepComparePane(isA, 1); }
+        @Override public void onSwipePrev() { compareActiveIsA = isA; stepComparePane(isA, -1); }
+        @Override public void onSingleTap() { compareActiveIsA = isA; refreshCompareHeaders(); }
         @Override public void onZoomChanged(float scale) {}
-        @Override public void onRightClick() { toggleCompareSelection(isA); }
+        @Override public void onRightClick() { compareActiveIsA = isA; toggleCompareSelection(isA); }
         @Override public void onMiddleClick() {
+            compareActiveIsA = isA;
+            refreshCompareHeaders();
             (isA ? compareImageA : compareImageB).toggleQuickZoom();
         }
-        @Override public void onSideBack() { stepComparePane(isA, -1); }
-        @Override public void onSideForward() { stepComparePane(isA, 1); }
+        @Override public void onSideBack() { compareActiveIsA = isA; stepComparePane(isA, -1); }
+        @Override public void onSideForward() { compareActiveIsA = isA; stepComparePane(isA, 1); }
+    }
+
+    // =========================================================================
+    // Dark-Themed Progress Dialog (replaces deprecated ProgressDialog)
+    // =========================================================================
+
+    private static final class DarkProgressHandle {
+        final AlertDialog dialog;
+        final TextView tvMessage;
+        final ProgressBar progressBar;
+
+        DarkProgressHandle(AlertDialog dialog, TextView tvMessage, ProgressBar progressBar) {
+            this.dialog = dialog;
+            this.tvMessage = tvMessage;
+            this.progressBar = progressBar;
+        }
+
+        void update(int done, int total, String message) {
+            if (!dialog.isShowing()) return;
+            tvMessage.setText(message);
+            if (total > 0) {
+                progressBar.setIndeterminate(false);
+                progressBar.setMax(total);
+                progressBar.setProgress(Math.min(done, total));
+            }
+        }
+
+        void dismiss() {
+            try {
+                if (dialog.isShowing()) dialog.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private DarkProgressHandle showDarkProgressDialog(String title, String message, Runnable onCancel) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(getColor(R.color.vinyl_charcoal));
+        int pad = Math.round(20 * d);
+        container.setPadding(pad, Math.round(16 * d), pad, Math.round(14 * d));
+
+        TextView tvMsg = new TextView(this);
+        tvMsg.setText(message);
+        tvMsg.setTextColor(getColor(R.color.ivory_text));
+        tvMsg.setTextSize(13f);
+        container.addView(tvMsg);
+
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setIndeterminate(true);
+        pb.setProgressTintList(ColorStateList.valueOf(getColor(R.color.warm_amber)));
+        pb.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.warm_amber)));
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = Math.round(14 * d);
+        container.addView(pb, pbLp);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(container)
+                .setCancelable(onCancel != null);
+
+        if (onCancel != null) {
+            builder.setNegativeButton("取消", (dlg, w) -> onCancel.run());
+            builder.setOnCancelListener(dlg -> onCancel.run());
+        }
+
+        AlertDialog dialog = builder.create();
+        dialog.show();
+        return new DarkProgressHandle(dialog, tvMsg, pb);
     }
 
     // =========================================================================
@@ -1626,33 +1758,43 @@ public class MainActivity extends Activity {
             return;
         }
 
-        ProgressDialog dialog = new ProgressDialog(this);
-        dialog.setTitle("匯出全尺寸 JPG 到相簿");
-        dialog.setMessage("準備中 0 / " + items.size());
-        dialog.setCancelable(false);
-        dialog.show();
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        DarkProgressHandle progress = showDarkProgressDialog(
+                "匯出全尺寸 JPG 到相簿",
+                "準備中 0 / " + items.size(),
+                () -> cancelled.set(true));
 
         new Thread(() -> {
             JpgExporter.ExportResult res = JpgExporter.exportItemsToGallery(
                     getApplicationContext(),
                     items,
+                    cancelled,
                     (done, total, fileName) -> runOnUiThread(() -> {
-                        if (!isFinishing() && !isDestroyed() && dialog.isShowing()) {
-                            dialog.setMessage("匯出中 " + done + " / " + total + " · " + fileName);
+                        if (!isFinishing() && !isDestroyed()) {
+                            progress.update(done, total, "匯出中 " + done + " / " + total + " · " + fileName);
                         }
                     }));
 
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (dialog.isShowing()) dialog.dismiss();
-                if (res.failedCount == 0) {
+                progress.dismiss();
+                if (!res.touchedItems.isEmpty()) {
+                    store.saveExportedJpgBatch(res.touchedItems);
+                }
+                if (isLoupeOpen()) refreshLoupeHud();
+                if (res.cancelled) {
                     Toast.makeText(MainActivity.this,
-                            "已匯出 " + res.exportedCount + " 張全尺寸 JPG 到小米相簿（Pictures/CR3Bridge）",
+                            "已取消（已匯出 " + res.exportedCount + " 張，略過 " + res.skippedCount + " 張）",
+                            Toast.LENGTH_LONG).show();
+                } else if (res.failedCount == 0) {
+                    Toast.makeText(MainActivity.this,
+                            "已匯出 " + res.exportedCount + " 張 JPG 到小米相簿"
+                                    + (res.skippedCount > 0 ? "（略過 " + res.skippedCount + " 張已存在）" : ""),
                             Toast.LENGTH_LONG).show();
                 } else {
                     Toast.makeText(MainActivity.this,
-                            "完成：成功 " + res.exportedCount + " 張、失敗 " + res.failedCount
-                                    + " 張（" + res.lastError + "）",
+                            "完成：成功 " + res.exportedCount + "、略過 " + res.skippedCount
+                                    + "、失敗 " + res.failedCount + "（" + res.lastError + "）",
                             Toast.LENGTH_LONG).show();
                 }
             });
@@ -1705,9 +1847,56 @@ public class MainActivity extends Activity {
         }
 
         if (isCompareOpen()) {
-            if (keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_C) {
-                closeCompareMode();
-                return true;
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_ESCAPE:
+                case KeyEvent.KEYCODE_C:
+                    closeCompareMode();
+                    return true;
+                case KeyEvent.KEYCODE_TAB:
+                    compareActiveIsA = !compareActiveIsA;
+                    refreshCompareHeaders();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    stepComparePane(compareActiveIsA, -1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    stepComparePane(compareActiveIsA, 1);
+                    return true;
+                case KeyEvent.KEYCODE_Q:
+                    compareActiveIsA = true;
+                    stepComparePane(true, -1);
+                    return true;
+                case KeyEvent.KEYCODE_W:
+                    compareActiveIsA = true;
+                    stepComparePane(true, 1);
+                    return true;
+                case KeyEvent.KEYCODE_E:
+                    compareActiveIsA = false;
+                    stepComparePane(false, -1);
+                    return true;
+                case KeyEvent.KEYCODE_R:
+                    compareActiveIsA = false;
+                    stepComparePane(false, 1);
+                    return true;
+                case KeyEvent.KEYCODE_SPACE:
+                case KeyEvent.KEYCODE_P:
+                    toggleCompareSelection(compareActiveIsA);
+                    return true;
+                case KeyEvent.KEYCODE_Z:
+                    (compareActiveIsA ? compareImageA : compareImageB).toggleQuickZoom();
+                    return true;
+                case KeyEvent.KEYCODE_S:
+                    compareSyncZoom = !compareSyncZoom;
+                    updateCompareSyncUi();
+                    return true;
+                default: {
+                    int rating = keyToRating(keyCode);
+                    if (rating >= 0) {
+                        setCompareRating(compareActiveIsA, rating);
+                        return true;
+                    }
+                    break;
+                }
             }
             return super.dispatchKeyEvent(event);
         }
@@ -1890,7 +2079,9 @@ public class MainActivity extends Activity {
                     item.selected = !item.selected;
                     store.saveSelected(item);
                     updateFilterAndCounters();
-                    gridAdapter.notifyDataSetChanged();
+                    if (!updateVisibleGridItem(focusedGridIndex)) {
+                        gridAdapter.notifyDataSetChanged();
+                    }
                     return true;
                 }
                 break;
@@ -1934,6 +2125,7 @@ public class MainActivity extends Activity {
 
     private void moveGridFocus(int delta) {
         if (filteredItems.isEmpty()) return;
+        int prev = focusedGridIndex;
         if (focusedGridIndex < 0) {
             focusedGridIndex = 0;
         } else {
@@ -1943,7 +2135,11 @@ public class MainActivity extends Activity {
             focusedGridIndex = next;
         }
         gridPhotos.smoothScrollToPosition(focusedGridIndex);
-        gridAdapter.notifyDataSetChanged();
+        boolean u1 = (prev < 0) || updateVisibleGridItem(prev);
+        boolean u2 = updateVisibleGridItem(focusedGridIndex);
+        if (!u1 || !u2) {
+            gridAdapter.notifyDataSetChanged();
+        }
     }
 
     private void showShortcutsDialog() {
@@ -1971,6 +2167,11 @@ public class MainActivity extends Activity {
                 + "• 0 ～ 5：評分，I / Tab：隱藏顯示資訊列\n"
                 + "• Esc / Backspace / G：返回縮圖頁\n"
                 + "• C：A/B 並排同步對比   • N：開關自動跳下一張\n\n"
+                + "【A/B 並排對比】\n"
+                + "• Tab：切換目前控制欄 A / B\n"
+                + "• ← / →：切換目前欄上下張   • Q/W：換 A  E/R：換 B\n"
+                + "• Space / P：勾選目前欄   • 0–5：評分目前欄\n"
+                + "• Z：切換 2.5x   • S：開關同步縮放\n\n"
                 + "【全域】\n"
                 + "• Ctrl + O：開啟記憶卡   • Ctrl + I：✨ 智慧挑片\n"
                 + "• Ctrl + E：送到 LR     • H / ?：本說明\n\n"
@@ -2074,6 +2275,30 @@ public class MainActivity extends Activity {
             refreshCacheInfo.run();
             Toast.makeText(this, "已清空暫存空間", Toast.LENGTH_SHORT).show();
         });
+
+        TextView btnClearHistory = dialogView.findViewById(R.id.btnClearHistory);
+        btnClearHistory.setText("清除歷史評分 / AI 快取紀錄（" + store.getHistoryKeyCount() + " 筆）");
+        btnClearHistory.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("清除歷史紀錄")
+                .setMessage("確定要清除所有已儲存的星等、勾選、已送 LR、已存 JPG 與 AI 分析結果嗎？（排序與操作偏好會保留）")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("確定清除", (d, w) -> {
+                    int removed = store.clearAllPhotoHistory();
+                    for (Cr3Item item : allItems) {
+                        item.rating = 0;
+                        item.selected = false;
+                        item.sentToLr = false;
+                        item.exportedJpg = false;
+                        item.smartAnalysis = null;
+                    }
+                    btnClearHistory.setText("清除歷史評分 / AI 快取紀錄（0 筆）");
+                    refreshDialogSummary.run();
+                    updateFilterAndCounters();
+                    gridAdapter.notifyDataSetChanged();
+                    if (isLoupeOpen()) refreshLoupeHud();
+                    Toast.makeText(this, "已清除 " + removed + " 筆歷史紀錄", Toast.LENGTH_SHORT).show();
+                })
+                .show());
 
         btnQuickPick3Star.setOnClickListener(v -> {
             int count = 0;
@@ -2184,15 +2409,14 @@ public class MainActivity extends Activity {
         int end = Math.min(activeQueue.size(), queueSentCount + queueBatchSize);
         List<Cr3Item> batch = new ArrayList<>(activeQueue.subList(queueSentCount, end));
 
-        final ProgressDialog progressDialog;
+        final DarkProgressHandle progressHandle;
         if (queueTransferMode == RatingStore.TransferMode.CACHE_COPY) {
-            progressDialog = new ProgressDialog(this);
-            progressDialog.setTitle("正在準備本批 CR3");
-            progressDialog.setMessage("複製中 0 / " + batch.size());
-            progressDialog.setCancelable(false);
-            progressDialog.show();
+            progressHandle = showDarkProgressDialog(
+                    "正在準備本批檔案",
+                    "複製中 0 / " + batch.size(),
+                    null);
         } else {
-            progressDialog = null;
+            progressHandle = null;
         }
 
         new Thread(() -> {
@@ -2202,17 +2426,19 @@ public class MainActivity extends Activity {
                         batch,
                         queueTransferMode,
                         (done, total, fileName) -> {
-                            if (progressDialog != null) {
-                                runOnUiThread(() -> progressDialog.setMessage(
-                                        "暫存複製 " + done + " / " + total + "：" + fileName));
+                            if (progressHandle != null) {
+                                runOnUiThread(() -> {
+                                    if (!isFinishing() && !isDestroyed()) {
+                                        progressHandle.update(done, total,
+                                                "暫存複製 " + done + " / " + total + "：" + fileName);
+                                    }
+                                });
                             }
                         });
 
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (progressDialog != null && progressDialog.isShowing()) {
-                        progressDialog.dismiss();
-                    }
+                    if (progressHandle != null) progressHandle.dismiss();
                     try {
                         LightroomSender.sendUris(MainActivity.this, uris, queueDispatchMode);
                         for (Cr3Item item : batch) {
@@ -2233,9 +2459,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (progressDialog != null && progressDialog.isShowing()) {
-                        progressDialog.dismiss();
-                    }
+                    if (progressHandle != null) progressHandle.dismiss();
                     Toast.makeText(MainActivity.this,
                             "準備檔案失敗：" + e.getMessage(),
                             Toast.LENGTH_LONG).show();
@@ -2273,6 +2497,122 @@ public class MainActivity extends Activity {
     // =========================================================================
     // Grid Adapter (Midnight Vinyl Sleeve Cards)
     // =========================================================================
+
+    private boolean updateVisibleGridItem(int position) {
+        if (gridPhotos == null || position < 0 || position >= filteredItems.size()) return false;
+        int first = gridPhotos.getFirstVisiblePosition();
+        int last = gridPhotos.getLastVisiblePosition();
+        if (position < first || position > last) return false;
+        View child = gridPhotos.getChildAt(position - first);
+        if (child == null || !(child.getTag() instanceof ViewHolder)) return false;
+        bindGridHolder((ViewHolder) child.getTag(), position);
+        return true;
+    }
+
+    private void bindGridHolder(ViewHolder holder, int position) {
+        holder.boundPosition = position;
+        ViewGroup.LayoutParams tlp = holder.thumbContainer.getLayoutParams();
+        int targetH = Math.round(Math.max(120, gridColWidthPx - gridCardInnerPadPx) * 2f / 3f);
+        if (tlp.height != targetH) {
+            tlp.height = targetH;
+            holder.thumbContainer.setLayoutParams(tlp);
+        }
+
+        Cr3Item item = filteredItems.get(position);
+        String uriKey = item.safUri.toString();
+        boolean isFocused = (position == focusedGridIndex);
+
+        if (isFocused && item.selected) {
+            holder.cardContainer.setBackgroundResource(R.drawable.bg_card_selected_focused);
+        } else if (isFocused) {
+            holder.cardContainer.setBackgroundResource(R.drawable.bg_card_focused);
+        } else if (item.selected) {
+            holder.cardContainer.setBackgroundResource(R.drawable.bg_card_selected);
+        } else {
+            holder.cardContainer.setBackgroundResource(R.drawable.bg_card);
+        }
+
+        holder.tvSelectBadge.setBackgroundResource(
+                item.selected ? R.drawable.bg_badge_check : R.drawable.bg_badge_uncheck);
+        holder.tvSelectBadge.setTextColor(getColor(
+                item.selected ? R.color.vinyl_black : R.color.ivory_text));
+        holder.tvSelectBadge.setText(item.selected ? "✓" : "");
+        holder.tvSentBadge.setVisibility(item.sentToLr ? View.VISIBLE : View.GONE);
+
+        if (item.smartAnalysis != null && item.smartAnalysis.shortTag != null
+                && !item.smartAnalysis.shortTag.isEmpty()) {
+            holder.tvSmartBadge.setVisibility(View.VISIBLE);
+            holder.tvSmartBadge.setText(item.smartAnalysis.shortTag);
+            if (item.isSmartRecommended()) {
+                holder.tvSmartBadge.setBackgroundResource(R.drawable.bg_badge_smart_pick);
+                holder.tvSmartBadge.setTextColor(getColor(R.color.warm_amber));
+            } else {
+                holder.tvSmartBadge.setBackgroundResource(R.drawable.bg_badge_smart_warn);
+                holder.tvSmartBadge.setTextColor(getColor(R.color.terracotta_red));
+            }
+        } else {
+            holder.tvSmartBadge.setVisibility(View.GONE);
+        }
+
+        holder.tvFileName.setText(item.displayName);
+        holder.tvCardStars.setText(item.getStarString());
+        holder.tvCardExif.setText(item.metadata != null
+                ? item.metadata.shortExifSummary()
+                : item.getFormattedSizeMb());
+
+        holder.btnToggleSelect.setOnClickListener(v -> {
+            item.selected = !item.selected;
+            int prevFocus = focusedGridIndex;
+            focusedGridIndex = position;
+            store.saveSelected(item);
+            updateFilterAndCounters();
+            if (prevFocus >= 0 && prevFocus != position) updateVisibleGridItem(prevFocus);
+            if (!updateVisibleGridItem(position)) gridAdapter.notifyDataSetChanged();
+        });
+
+        holder.ivThumb.setTag(uriKey);
+        Bitmap cached = thumbCache.get(uriKey);
+        if (cached != null) {
+            holder.ivThumb.setImageBitmap(cached);
+        } else {
+            holder.ivThumb.setImageBitmap(null);
+            if (thumbInFlight.add(uriKey)) {
+                thumbExecutor.execute(() -> {
+                    try {
+                        Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreviewForKind(
+                                getContentResolver(), item.safUri, item.fileSize, item.mediaKind, item.metadata, false, 440);
+                        if (res != null) {
+                            item.metadata = res.metadata;
+                            item.metaLoaded = true;
+                            if (res.bitmap != null) {
+                                thumbCache.put(uriKey, res.bitmap);
+                            }
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                int first = gridPhotos.getFirstVisiblePosition();
+                                int count = gridPhotos.getChildCount();
+                                for (int i = 0; i < count; i++) {
+                                    View child = gridPhotos.getChildAt(i);
+                                    if (child != null && child.getTag() instanceof ViewHolder) {
+                                        ViewHolder vh = (ViewHolder) child.getTag();
+                                        if (uriKey.equals(vh.ivThumb.getTag())) {
+                                            if (res.bitmap != null) {
+                                                vh.ivThumb.setImageBitmap(res.bitmap);
+                                            }
+                                            vh.tvCardExif.setText(item.metadata.shortExifSummary());
+                                            break;
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    } finally {
+                        thumbInFlight.remove(uriKey);
+                    }
+                });
+            }
+        }
+    }
 
     private final class GridAdapter extends BaseAdapter {
         private final LayoutInflater inflater = LayoutInflater.from(MainActivity.this);
@@ -2332,10 +2672,12 @@ public class MainActivity extends Activity {
                             if (idx >= 0 && idx < filteredItems.size()) {
                                 Cr3Item target = filteredItems.get(idx);
                                 target.selected = !target.selected;
+                                int prevFocus = focusedGridIndex;
                                 focusedGridIndex = idx;
                                 store.saveSelected(target);
                                 updateFilterAndCounters();
-                                notifyDataSetChanged();
+                                if (prevFocus >= 0 && prevFocus != idx) updateVisibleGridItem(prevFocus);
+                                if (!updateVisibleGridItem(idx)) notifyDataSetChanged();
                             }
                         } else if ((btn & MotionEvent.BUTTON_BACK) != 0) {
                             moveGridFocus(-1);
@@ -2353,102 +2695,7 @@ public class MainActivity extends Activity {
                 holder = (ViewHolder) convertView.getTag();
             }
 
-            holder.boundPosition = position;
-
-            // Enforce crisp 3:2 sleeve image frame while keeping card height wrap_content for footer
-            ViewGroup.LayoutParams tlp = holder.thumbContainer.getLayoutParams();
-            int targetH = Math.round(Math.max(120, gridColWidthPx - gridCardInnerPadPx) * 2f / 3f);
-            if (tlp.height != targetH) {
-                tlp.height = targetH;
-                holder.thumbContainer.setLayoutParams(tlp);
-            }
-
-            Cr3Item item = getItem(position);
-            String uriKey = item.safUri.toString();
-            boolean isFocused = (position == focusedGridIndex);
-
-            if (isFocused && item.selected) {
-                holder.cardContainer.setBackgroundResource(R.drawable.bg_card_selected_focused);
-            } else if (isFocused) {
-                holder.cardContainer.setBackgroundResource(R.drawable.bg_card_focused);
-            } else if (item.selected) {
-                holder.cardContainer.setBackgroundResource(R.drawable.bg_card_selected);
-            } else {
-                holder.cardContainer.setBackgroundResource(R.drawable.bg_card);
-            }
-
-            holder.tvSelectBadge.setBackgroundResource(
-                    item.selected ? R.drawable.bg_badge_check : R.drawable.bg_badge_uncheck);
-            holder.tvSelectBadge.setTextColor(getColor(
-                    item.selected ? R.color.vinyl_black : R.color.ivory_text));
-            holder.tvSelectBadge.setText(item.selected ? "✓" : "");
-            holder.tvSentBadge.setVisibility(item.sentToLr ? View.VISIBLE : View.GONE);
-
-            if (item.smartAnalysis != null && item.smartAnalysis.shortTag != null
-                    && !item.smartAnalysis.shortTag.isEmpty()) {
-                holder.tvSmartBadge.setVisibility(View.VISIBLE);
-                holder.tvSmartBadge.setText(item.smartAnalysis.shortTag);
-                if (item.isSmartRecommended()) {
-                    holder.tvSmartBadge.setBackgroundResource(R.drawable.bg_badge_smart_pick);
-                    holder.tvSmartBadge.setTextColor(getColor(R.color.warm_amber));
-                } else {
-                    holder.tvSmartBadge.setBackgroundResource(R.drawable.bg_badge_smart_warn);
-                    holder.tvSmartBadge.setTextColor(getColor(R.color.terracotta_red));
-                }
-            } else {
-                holder.tvSmartBadge.setVisibility(View.GONE);
-            }
-
-            holder.tvFileName.setText(item.displayName);
-            holder.tvCardStars.setText(item.getStarString());
-            holder.tvCardExif.setText(item.metadata != null
-                    ? item.metadata.shortExifSummary()
-                    : item.getFormattedSizeMb());
-
-            holder.btnToggleSelect.setOnClickListener(v -> {
-                item.selected = !item.selected;
-                focusedGridIndex = position;
-                store.saveSelected(item);
-                updateFilterAndCounters();
-                notifyDataSetChanged();
-            });
-
-            holder.ivThumb.setTag(uriKey);
-            Bitmap cached = thumbCache.get(uriKey);
-            if (cached != null) {
-                holder.ivThumb.setImageBitmap(cached);
-            } else {
-                holder.ivThumb.setImageBitmap(null);
-                if (thumbInFlight.add(uriKey)) {
-                    thumbExecutor.execute(() -> {
-                        try {
-                            Cr3BitmapDecoder.DecodedPreview res = Cr3BitmapDecoder.decodePreview(
-                                    getContentResolver(), item.safUri, item.fileSize, item.metadata, false, 440);
-                            if (res != null) {
-                                item.metadata = res.metadata;
-                                item.metaLoaded = true;
-                                if (res.bitmap != null) {
-                                    thumbCache.put(uriKey, res.bitmap);
-                                }
-                                runOnUiThread(() -> {
-                                    if (isFinishing() || isDestroyed()) return;
-                                    if (uriKey.equals(holder.ivThumb.getTag())) {
-                                        if (res.bitmap != null) {
-                                            holder.ivThumb.setImageBitmap(res.bitmap);
-                                        }
-                                        holder.tvCardExif.setText(item.metadata.shortExifSummary());
-                                    } else {
-                                        notifyDataSetChanged();
-                                    }
-                                });
-                            }
-                        } finally {
-                            thumbInFlight.remove(uriKey);
-                        }
-                    });
-                }
-            }
-
+            bindGridHolder(holder, position);
             return convertView;
         }
     }

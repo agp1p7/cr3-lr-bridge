@@ -5,7 +5,9 @@ import android.content.SharedPreferences;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Persists per-file star ratings, selections, sent-to-LR badges, AI Smart Culling results,
@@ -73,6 +75,7 @@ public final class RatingStore {
         item.rating = prefs.getInt("r_" + key, 0);
         item.selected = prefs.getBoolean("s_" + key, false);
         item.sentToLr = prefs.getBoolean("lr_" + key, false);
+        item.exportedJpg = prefs.getBoolean("jpg_" + key, false);
 
         String aiJson = prefs.getString("ai_" + key, null);
         if (aiJson != null && !aiJson.isEmpty()) {
@@ -117,6 +120,49 @@ public final class RatingStore {
             editor.putBoolean("lr_" + item.getPersistKey(), item.sentToLr);
         }
         editor.apply();
+    }
+
+    public void saveExportedJpgBatch(List<Cr3Item> items) {
+        if (items == null || items.isEmpty()) return;
+        SharedPreferences.Editor editor = prefs.edit();
+        for (Cr3Item item : items) {
+            editor.putBoolean("jpg_" + item.getPersistKey(), item.exportedJpg);
+        }
+        editor.apply();
+    }
+
+    public int getHistoryKeyCount() {
+        int count = 0;
+        Map<String, ?> all = prefs.getAll();
+        for (String k : all.keySet()) {
+            if (isHistoryKey(k)) count++;
+        }
+        return count;
+    }
+
+    public int clearAllPhotoHistory() {
+        Map<String, ?> all = prefs.getAll();
+        List<String> toRemove = new ArrayList<>();
+        for (String k : all.keySet()) {
+            if (isHistoryKey(k)) {
+                toRemove.add(k);
+            }
+        }
+        if (toRemove.isEmpty()) return 0;
+        SharedPreferences.Editor editor = prefs.edit();
+        for (String k : toRemove) {
+            editor.remove(k);
+        }
+        editor.apply();
+        return toRemove.size();
+    }
+
+    private static boolean isHistoryKey(String k) {
+        return k.startsWith("r_")
+                || k.startsWith("s_")
+                || k.startsWith("lr_")
+                || k.startsWith("ai_")
+                || k.startsWith("jpg_");
     }
 
     public void saveSmartAnalysisBatch(List<Cr3Item> items) {

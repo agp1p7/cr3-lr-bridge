@@ -157,7 +157,7 @@ public class HistogramView extends View {
             return;
         }
 
-        String caption = String.format(Locale.US, "高光過曝 %.1f%% · 暗部死黑 %.1f%%", hiClipPct, loClipPct);
+        String caption = String.format(Locale.US, "高光過曝 %.1f%% · 暗部死黑 %.1f%% (預覽)", hiClipPct, loClipPct);
         canvas.drawText(caption, pad, pad + textPaint.getTextSize() * 0.85f, textPaint);
 
         float top = pad + textPaint.getTextSize() + 5f * density;
@@ -204,7 +204,7 @@ public class HistogramView extends View {
         int srcH = src.getHeight();
         if (srcW <= 0 || srcH <= 0) return null;
 
-        int maxDim = 1600;
+        int maxDim = 3200;
         Bitmap work;
         boolean needScale = Math.max(srcW, srcH) > maxDim;
         if (needScale) {

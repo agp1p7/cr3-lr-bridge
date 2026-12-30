@@ -11,6 +11,7 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -86,9 +87,19 @@ public final class Cr3BridgeProvider extends ContentProvider {
         return true;
     }
 
+    public static String mimeTypeForName(String displayName) {
+        if (displayName == null) return MIME_CR3;
+        String lower = displayName.toLowerCase(Locale.US);
+        if (lower.endsWith(".cr2")) return "image/x-canon-cr2";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".hif") || lower.endsWith(".heif") || lower.endsWith(".heic")) return "image/heif";
+        return MIME_CR3;
+    }
+
     @Override
     public String getType(Uri uri) {
-        return MIME_CR3;
+        BridgeEntry entry = resolveEntry(uri);
+        return entry != null ? mimeTypeForName(entry.displayName) : MIME_CR3;
     }
 
     @Override
@@ -114,7 +125,7 @@ public final class Cr3BridgeProvider extends ContentProvider {
             } else if (OpenableColumns.SIZE.equals(col)) {
                 row[i] = entry.size;
             } else if ("mime_type".equals(col)) {
-                row[i] = MIME_CR3;
+                row[i] = mimeTypeForName(entry.displayName);
             } else if ("_data".equals(col) && entry.localFile != null) {
                 row[i] = entry.localFile.getAbsolutePath();
             } else {
