@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">@color/vinyl_black</item>
+        <item name="android:colorBackground">@color/vinyl_black</item>
+        <item name="android:statusBarColor">@color/vinyl_black</item>
+        <item name="android:navigationBarColor">@color/vinyl_black</item>
+        <item name="android:colorPrimary">@color/warm_amber</item>
+        <item name="android:colorAccent">@color/warm_amber</item>
+        <item name="android:textColorPrimary">@color/ivory_text</item>
+        <item name="android:textColorSecondary">@color/warm_sand</item>
+        <item name="android:alertDialogTheme">@style/ShiyinAlertDialog</item>
+    </style>
+
+    <style name="ShiyinAlertDialog" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog_surface</item>
+        <item name="android:colorAccent">@color/warm_amber</item>
+        <item name="android:textColorPrimary">@color/ivory_text</item>
+        <item name="android:textColorSecondary">@color/warm_sand</item>
+    </style>
+</resources>

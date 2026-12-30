@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/vinyl_charcoal">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/tvDialogSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="serif"
+            android:text="已勾選 0 張 CR3（約 0 MB）"
+            android:textColor="@color/ivory_text"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvLrStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Lightroom 偵測狀態"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp" />
+
+        <!-- Quick Selection Shortcuts -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnQuickPick3Star"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_secondary"
+                android:gravity="center"
+                android:text="改選全部 ≥3★"
+                android:textColor="@color/warm_amber"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnQuickPickUnsent"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_secondary"
+                android:gravity="center"
+                android:text="剔除已送出照片"
+                android:textColor="@color/amber_glow"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Transfer Mode -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="傳送模式"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgTransferMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/rbZeroCopy"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="零複製直傳（推薦，不佔平板空間）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbCacheCopy"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="暫存中轉（只複製本批進快取，適合讀卡機被系統阻擋時）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <!-- Dispatch Mode -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Lightroom 接收方式"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgDispatchMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/rbLrDirect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="批次直送 Lightroom（補齊 image/* 與全檔權限）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbSingleQueue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="單張連續佇列（若該版 LR 仍拒收多張時使用，一張一張秒送）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbChooser"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="系統分享選單（手動選 App）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <!-- Batch Size -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="每批張數（分批可防止 LR 吃爆記憶體）"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgBatchSize"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/rbBatch5"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="5 張"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbBatch10"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="10 張"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbBatch20"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="20 張"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbBatchAll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="全部"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <!-- Lossless JPG Export Button -->
+        <TextView
+            android:id="@+id/btnExportJpgSelected"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:gravity="center"
+            android:text="匯出全尺寸 JPG 到小米相簿（無損原畫質）"
+            android:textColor="@color/amber_glow"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <!-- Cache Info & Clear -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/tvCacheInfo"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="目前暫存空間：0.0 MB"
+                android:textColor="@color/warm_sand"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnClearCache"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_card"
+                android:gravity="center"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:text="清空暫存"
+                android:textColor="@color/terracotta_red"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

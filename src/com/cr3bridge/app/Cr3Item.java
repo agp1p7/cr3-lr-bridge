@@ -1,0 +1,61 @@
+package com.cr3bridge.app;
+
+import android.net.Uri;
+
+import java.util.Locale;
+
+/**
+ * Represents one Canon .CR3 image found via Android Storage Access Framework (SAF).
+ */
+public final class Cr3Item {
+    public final Uri safUri;
+    public final String displayName;
+    public final long fileSize;
+    public final long lastModified;
+
+    public volatile Cr3Parser.Cr3Metadata metadata;
+    public volatile boolean metaLoaded = false;
+    public volatile SmartCullMetrics.PhotoAnalysis smartAnalysis;
+
+    public int rating = 0; // 0..5
+    public boolean selected = false;
+    public boolean sentToLr = false;
+
+    public Cr3Item(Uri safUri, String displayName, long fileSize, long lastModified) {
+        this.safUri = safUri;
+        this.displayName = displayName;
+        this.fileSize = fileSize;
+        this.lastModified = lastModified;
+    }
+
+    public String getPersistKey() {
+        return displayName + "|" + fileSize;
+    }
+
+    public String getFormattedSizeMb() {
+        double mb = fileSize / (1024.0 * 1024.0);
+        return String.format(Locale.US, "%.1f MB", mb);
+    }
+
+    public String getStarString() {
+        if (rating <= 0) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < rating; i++) {
+            sb.append('★');
+        }
+        return sb.toString();
+    }
+
+    public boolean isSmartRecommended() {
+        if (smartAnalysis == null) return false;
+        return smartAnalysis.verdict == SmartCullMetrics.CullVerdict.BURST_BEST
+                || smartAnalysis.verdict == SmartCullMetrics.CullVerdict.RECOMMENDED;
+    }
+
+    public boolean isSmartFlagged() {
+        if (smartAnalysis == null) return false;
+        return smartAnalysis.verdict == SmartCullMetrics.CullVerdict.CLOSED_EYES
+                || smartAnalysis.verdict == SmartCullMetrics.CullVerdict.BLURRY
+                || smartAnalysis.verdict == SmartCullMetrics.CullVerdict.EXPOSURE_BAD;
+    }
+}

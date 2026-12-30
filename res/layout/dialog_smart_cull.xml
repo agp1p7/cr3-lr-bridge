@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/vinyl_charcoal">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/tvSmartCullIntro"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="離線多執行緒分析人臉眼部準焦、睜閉眼、微笑表情、街拍主體銳利度、曝光異常與連拍分組，完全不連網、不複製原檔。"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp"
+            android:lineSpacingExtra="3dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="挑片場景模式"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgCullPreset"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+
+            <RadioButton
+                android:id="@+id/rbPresetEventPortrait"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="活動 / 人像優先（平衡眼部對焦、睜閉眼與自然表情）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbPresetStreet"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="街拍 / 紀實優先（重抓主體銳利與曝光層次，容許側臉抓拍）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbPresetStrictEyes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="嚴格防閉眼合照（高權重過濾眨眼，適合團體合照）"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="同組連拍保留張數"
+            android:textColor="@color/warm_sand"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgKeepPerBurst"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/rbKeep1"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:checked="true"
+                android:text="每組最佳 1 張"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbKeep2"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="每組前 2 張"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbKeepAll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="全部達標"
+                android:textColor="@color/ivory_text"
+                android:textSize="13sp" />
+        </RadioGroup>
+
+        <CheckBox
+            android:id="@+id/cbAutoSelectRecommended"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:checked="true"
+            android:text="分析完成後，自動將「✨ 推薦」照片勾選入 LR"
+            android:textColor="@color/ivory_text"
+            android:textSize="13sp" />
+
+        <CheckBox
+            android:id="@+id/cbAutoRateRecommended"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="自動為推薦照片標記星等（連拍首選 4★ / 推薦 3★，不覆蓋已手動打星）"
+            android:textColor="@color/ivory_text"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

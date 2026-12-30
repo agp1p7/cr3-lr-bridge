@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vinyl_black">#0E0D0C</color>
+    <color name="vinyl_charcoal">#171513</color>
+    <color name="vinyl_elevated">#211E1B</color>
+    <color name="vinyl_surface_variant">#2A2622</color>
+    <color name="vinyl_hairline">#2E2924</color>
+
+    <color name="warm_amber">#D99B52</color>
+    <color name="amber_glow">#E8B778</color>
+    <color name="amber_muted">#6E4E29</color>
+    <color name="amber_muted_50">#806E4E29</color>
+
+    <color name="ivory_text">#F0EAE0</color>
+    <color name="warm_sand">#A89E91</color>
+    <color name="muted_ash">#6E665D</color>
+    <color name="terracotta_red">#C85A4A</color>
+    <color name="sage_played">#8AA889</color>
+
+    <color name="scrim_charcoal">#D9171513</color>
+</resources>
