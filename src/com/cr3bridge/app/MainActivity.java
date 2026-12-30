@@ -18,6 +18,7 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.util.DisplayMetrics;
 import android.util.LruCache;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
@@ -119,6 +120,8 @@ public class MainActivity extends Activity {
     private RatingStore.DispatchMode queueDispatchMode = RatingStore.DispatchMode.LR_DIRECT;
 
     // Views - Main Workspace
+    private View rootContainer;
+    private View mainWorkspace;
     private TextView tvFolderInfo;
     private TextView btnSmartCull;
     private TextView btnShortcutsHelp;
@@ -143,6 +146,8 @@ public class MainActivity extends Activity {
     private View loupeOverlay;
     private View loupeTopHud;
     private View loupeBottomHud;
+    private LinearLayout loupeBottomControls;
+    private View loupeActionRow;
     private ZoomableImageView loupeImage;
     private TextView btnLoupeBack;
     private TextView tvLoupeTitle;
@@ -174,6 +179,10 @@ public class MainActivity extends Activity {
 
     // Views - A/B Compare Overlay
     private View compareOverlay;
+    private LinearLayout compareSplitContainer;
+    private View comparePaneA;
+    private View comparePaneB;
+    private View compareDivider;
     private TextView btnCompareClose;
     private TextView btnCompareSyncToggle;
     private TextView btnCompareZoom;
@@ -268,6 +277,7 @@ public class MainActivity extends Activity {
         });
 
         bindViews();
+        applyDisplayCutoutInsets();
         configureGridColumns();
         setupListeners();
         updateSortButtonText();
@@ -363,6 +373,8 @@ public class MainActivity extends Activity {
     }
 
     private void bindViews() {
+        rootContainer = findViewById(R.id.rootContainer);
+        mainWorkspace = findViewById(R.id.mainWorkspace);
         tvFolderInfo = findViewById(R.id.tvFolderInfo);
         btnSmartCull = findViewById(R.id.btnSmartCull);
         btnShortcutsHelp = findViewById(R.id.btnShortcutsHelp);
@@ -400,6 +412,8 @@ public class MainActivity extends Activity {
         loupeOverlay = findViewById(R.id.loupeOverlay);
         loupeTopHud = findViewById(R.id.loupeTopHud);
         loupeBottomHud = findViewById(R.id.loupeBottomHud);
+        loupeBottomControls = findViewById(R.id.loupeBottomControls);
+        loupeActionRow = findViewById(R.id.loupeActionRow);
         loupeImage = findViewById(R.id.loupeImage);
         btnLoupeBack = findViewById(R.id.btnLoupeBack);
         tvLoupeTitle = findViewById(R.id.tvLoupeTitle);
@@ -429,6 +443,10 @@ public class MainActivity extends Activity {
         loupeFilmstripContainer = findViewById(R.id.loupeFilmstripContainer);
 
         compareOverlay = findViewById(R.id.compareOverlay);
+        compareSplitContainer = findViewById(R.id.compareSplitContainer);
+        comparePaneA = findViewById(R.id.comparePaneA);
+        comparePaneB = findViewById(R.id.comparePaneB);
+        compareDivider = findViewById(R.id.compareDivider);
         btnCompareClose = findViewById(R.id.btnCompareClose);
         btnCompareSyncToggle = findViewById(R.id.btnCompareSyncToggle);
         btnCompareZoom = findViewById(R.id.btnCompareZoom);
@@ -461,14 +479,135 @@ public class MainActivity extends Activity {
         gridPhotos.setAdapter(gridAdapter);
     }
 
+    private void applyDisplayCutoutInsets() {
+        if (rootContainer == null) return;
+        final float d = getResources().getDisplayMetrics().density;
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            int safeTop = 0, safeBottom = 0, safeLeft = 0, safeRight = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
+                safeTop = cut.top;
+                safeBottom = cut.bottom;
+                safeLeft = cut.left;
+                safeRight = cut.right;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    safeTop = cutout.getSafeInsetTop();
+                    safeBottom = cutout.getSafeInsetBottom();
+                    safeLeft = cutout.getSafeInsetLeft();
+                    safeRight = cutout.getSafeInsetRight();
+                }
+            }
+            if (mainWorkspace != null) {
+                mainWorkspace.setPadding(safeLeft, safeTop, safeRight, safeBottom);
+            }
+            if (loupeTopHud != null) {
+                loupeTopHud.setPadding(
+                        Math.round(12 * d) + safeLeft,
+                        Math.round(10 * d) + safeTop,
+                        Math.round(12 * d) + safeRight,
+                        Math.round(8 * d));
+            }
+            if (loupeBottomHud != null) {
+                loupeBottomHud.setPadding(
+                        Math.round(12 * d) + safeLeft,
+                        Math.round(8 * d),
+                        Math.round(12 * d) + safeRight,
+                        Math.round(10 * d) + safeBottom);
+            }
+            if (compareOverlay != null) {
+                compareOverlay.setPadding(safeLeft, safeTop, safeRight, safeBottom);
+            }
+            return insets;
+        });
+        rootContainer.requestApplyInsets();
+    }
+
     private void configureGridColumns() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        float dpWidth = dm.widthPixels / dm.density;
-        gridCols = Math.max(3, Math.min(6, Math.round(dpWidth / 195f)));
+        float d = dm.density;
+        float dpWidth = dm.widthPixels / d;
+        boolean compactPhone = dpWidth < 600f;
+
+        int padDp;
+        int spaceDp;
+        if (dpWidth < 520f) {
+            gridCols = 2;
+            padDp = 10;
+            spaceDp = 8;
+        } else if (dpWidth < 720f) {
+            gridCols = 3;
+            padDp = 12;
+            spaceDp = 10;
+        } else {
+            gridCols = Math.max(4, Math.min(6, Math.round(dpWidth / 195f)));
+            padDp = 16;
+            spaceDp = 12;
+        }
+
+        int padPx = Math.round(padDp * d);
+        int spacePx = Math.round(spaceDp * d);
         gridPhotos.setNumColumns(gridCols);
-        int paddingAndSpacingPx = Math.round((32f + (gridCols - 1) * 12f) * dm.density);
-        gridColWidthPx = Math.max(160, (dm.widthPixels - paddingAndSpacingPx) / gridCols);
-        gridCardInnerPadPx = Math.round(16f * dm.density);
+        gridPhotos.setPadding(padPx, padPx, padPx, padPx);
+        gridPhotos.setHorizontalSpacing(spacePx);
+        gridPhotos.setVerticalSpacing(spacePx);
+        gridColWidthPx = Math.max(140, (dm.widthPixels - 2 * padPx - (gridCols - 1) * spacePx) / gridCols);
+        gridCardInnerPadPx = Math.round(12f * d);
+
+        if (loupeBottomControls != null && loupeActionRow != null) {
+            loupeBottomControls.setOrientation(compactPhone ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams actLp = (LinearLayout.LayoutParams) loupeActionRow.getLayoutParams();
+            if (actLp != null) {
+                if (compactPhone) {
+                    actLp.setMarginStart(0);
+                    actLp.topMargin = Math.round(8 * d);
+                } else {
+                    actLp.setMarginStart(Math.round(14 * d));
+                    actLp.topMargin = 0;
+                }
+                loupeActionRow.setLayoutParams(actLp);
+            }
+        }
+
+        if (compareSplitContainer != null && comparePaneA != null && comparePaneB != null && compareDivider != null) {
+            compareSplitContainer.setOrientation(compactPhone ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams lpA = (LinearLayout.LayoutParams) comparePaneA.getLayoutParams();
+            LinearLayout.LayoutParams lpB = (LinearLayout.LayoutParams) comparePaneB.getLayoutParams();
+            LinearLayout.LayoutParams lpDiv = (LinearLayout.LayoutParams) compareDivider.getLayoutParams();
+            if (compactPhone) {
+                lpA.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                lpA.height = 0;
+                lpA.weight = 1f;
+                lpB.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                lpB.height = 0;
+                lpB.weight = 1f;
+                lpDiv.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                lpDiv.height = Math.round(2 * d);
+            } else {
+                lpA.width = 0;
+                lpA.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                lpA.weight = 1f;
+                lpB.width = 0;
+                lpB.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                lpB.weight = 1f;
+                lpDiv.width = Math.round(2 * d);
+                lpDiv.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            }
+            comparePaneA.setLayoutParams(lpA);
+            comparePaneB.setLayoutParams(lpB);
+            compareDivider.setLayoutParams(lpDiv);
+        }
+
+        if (loupeHistogram != null) {
+            FrameLayout.LayoutParams hlp = (FrameLayout.LayoutParams) loupeHistogram.getLayoutParams();
+            if (hlp != null) {
+                hlp.width = Math.round((compactPhone ? 176 : 220) * d);
+                hlp.height = Math.round((compactPhone ? 78 : 96) * d);
+                hlp.topMargin = Math.round((compactPhone ? 96 : 100) * d);
+                loupeHistogram.setLayoutParams(hlp);
+            }
+        }
     }
 
     private void setupListeners() {

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/vinyl_black">
@@ -11,67 +12,102 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Top Precision Header (Leica / Capture One style, horizontally scrollable actions) -->
+        <!-- Top Precision Header (2-row responsive for phones & tablets) -->
         <LinearLayout
+            android:id="@+id/mainHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@color/vinyl_black"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="18dp"
-            android:paddingTop="12dp"
-            android:paddingRight="18dp"
-            android:paddingBottom="10dp">
+            android:orientation="vertical"
+            android:paddingLeft="14dp"
+            android:paddingTop="10dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="8dp">
 
+            <!-- Row 1: Brand + primary actions (always fits 360dp phone) -->
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
-                android:orientation="vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <LinearLayout
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
-                    <View
-                        android:layout_width="7dp"
-                        android:layout_height="7dp"
-                        android:layout_marginEnd="7dp"
-                        android:background="@drawable/bg_leica_dot" />
-
-                    <TextView
-                        android:id="@+id/tvTitle"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="0.16"
-                        android:text="RAWBRIDGE"
-                        android:textColor="@color/ivory_text"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <View
+                            android:layout_width="7dp"
+                            android:layout_height="7dp"
+                            android:layout_marginEnd="7dp"
+                            android:background="@drawable/bg_leica_dot" />
+
+                        <TextView
+                            android:id="@+id/tvTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:letterSpacing="0.14"
+                            android:singleLine="true"
+                            android:text="RAWBRIDGE"
+                            android:textColor="@color/ivory_text"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvFolderInfo"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="middle"
+                        android:fontFamily="monospace"
+                        android:singleLine="true"
+                        android:text="@string/app_subtitle"
+                        android:textColor="@color/muted_ash"
+                        android:textSize="10sp" />
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/tvFolderInfo"
+                    android:id="@+id/btnOpenFolder"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:ellipsize="middle"
-                    android:fontFamily="monospace"
-                    android:maxWidth="240dp"
-                    android:singleLine="true"
-                    android:text="@string/app_subtitle"
-                    android:textColor="@color/muted_ash"
-                    android:textSize="10sp" />
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:gravity="center"
+                    android:paddingLeft="11dp"
+                    android:paddingRight="11dp"
+                    android:text="@string/btn_open_folder"
+                    android:textColor="@color/ivory_text"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnSendLr"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_btn_primary"
+                    android:gravity="center"
+                    android:paddingLeft="13dp"
+                    android:paddingRight="13dp"
+                    android:text="@string/btn_send_lr"
+                    android:textColor="@color/vinyl_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Row 2: Scrollable secondary tools -->
             <HorizontalScrollView
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="10dp"
-                android:layout_weight="1"
+                android:layout_marginTop="8dp"
                 android:scrollbars="none">
 
                 <LinearLayout
@@ -83,94 +119,68 @@
                     <TextView
                         android:id="@+id/btnSmartCull"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/bg_btn_secondary"
                         android:gravity="center"
-                        android:paddingLeft="12dp"
-                        android:paddingRight="12dp"
+                        android:paddingLeft="11dp"
+                        android:paddingRight="11dp"
                         android:text="智慧挑片"
                         android:textColor="@color/ivory_text"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/btnSortOrder"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/bg_btn_secondary"
                         android:gravity="center"
-                        android:paddingLeft="11dp"
-                        android:paddingRight="11dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="檔名 ↑"
                         android:textColor="@color/ivory_text"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/btnSelectFiltered"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/bg_btn_secondary"
                         android:gravity="center"
-                        android:paddingLeft="11dp"
-                        android:paddingRight="11dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="@string/btn_select_filtered"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/btnClearSelection"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/bg_btn_secondary"
                         android:gravity="center"
-                        android:paddingLeft="11dp"
-                        android:paddingRight="11dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="@string/btn_clear_selection"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/btnShortcutsHelp"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:layout_marginEnd="6dp"
+                        android:layout_height="30dp"
                         android:background="@drawable/bg_btn_secondary"
                         android:gravity="center"
-                        android:paddingLeft="11dp"
-                        android:paddingRight="11dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="快捷鍵"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/btnOpenFolder"
-                        android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:background="@drawable/bg_btn_secondary"
-                        android:gravity="center"
-                        android:paddingLeft="12dp"
-                        android:paddingRight="12dp"
-                        android:text="@string/btn_open_folder"
-                        android:textColor="@color/ivory_text"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
                 </LinearLayout>
             </HorizontalScrollView>
-
-            <TextView
-                android:id="@+id/btnSendLr"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_btn_primary"
-                android:gravity="center"
-                android:paddingLeft="16dp"
-                android:paddingRight="16dp"
-                android:text="@string/btn_send_lr"
-                android:textColor="@color/vinyl_black"
-                android:textSize="12sp"
-                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Segmented Filter Bar -->
@@ -178,9 +188,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@color/vinyl_black"
-            android:paddingLeft="20dp"
-            android:paddingRight="20dp"
-            android:paddingBottom="12dp"
+            android:clipToPadding="false"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="10dp"
             android:scrollbars="none">
 
             <LinearLayout
@@ -195,86 +206,86 @@
                     android:background="@drawable/bg_segment_container"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:padding="4dp">
+                    android:padding="3dp">
 
                     <TextView
                         android:id="@+id/chipAll"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="3dp"
                         android:background="@drawable/bg_chip_active"
                         android:gravity="center"
-                        android:paddingLeft="14dp"
-                        android:paddingRight="14dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="全部 (0)"
                         android:textColor="@color/warm_amber"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/chipSelected"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="3dp"
                         android:background="@drawable/bg_chip"
                         android:gravity="center"
-                        android:paddingLeft="14dp"
-                        android:paddingRight="14dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="已勾選 (0)"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/chipStar1"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="3dp"
                         android:background="@drawable/bg_chip"
                         android:gravity="center"
-                        android:paddingLeft="14dp"
-                        android:paddingRight="14dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="★1+ (0)"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/chipStar3"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="3dp"
                         android:background="@drawable/bg_chip"
                         android:gravity="center"
-                        android:paddingLeft="14dp"
-                        android:paddingRight="14dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="★3+ (0)"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/chipStar5"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="3dp"
                         android:background="@drawable/bg_chip"
                         android:gravity="center"
-                        android:paddingLeft="14dp"
-                        android:paddingRight="14dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="★5 (0)"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/chipUnsent"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="3dp"
                         android:background="@drawable/bg_chip"
                         android:gravity="center"
-                        android:paddingLeft="14dp"
-                        android:paddingRight="14dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="未送出 (0)"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <TextView
                         android:id="@+id/chipSmartPick"
@@ -550,7 +561,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <!-- Top Loupe HUD -->
+        <!-- Top Loupe HUD (compact Row 1 for 360dp phones) -->
         <LinearLayout
             android:id="@+id/loupeTopHud"
             android:layout_width="match_parent"
@@ -558,9 +569,9 @@
             android:layout_gravity="top"
             android:background="@color/scrim_charcoal"
             android:orientation="vertical"
-            android:paddingLeft="16dp"
+            android:paddingLeft="12dp"
             android:paddingTop="10dp"
-            android:paddingRight="16dp"
+            android:paddingRight="12dp"
             android:paddingBottom="8dp">
 
             <LinearLayout
@@ -572,72 +583,46 @@
                 <TextView
                     android:id="@+id/btnLoupeBack"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="34dp"
                     android:background="@drawable/bg_btn_secondary"
                     android:gravity="center"
-                    android:paddingLeft="14dp"
-                    android:paddingRight="14dp"
-                    android:text="← 返回列表"
+                    android:paddingLeft="10dp"
+                    android:paddingRight="10dp"
+                    android:text="← 返回"
                     android:textColor="@color/ivory_text"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginLeft="14dp"
-                    android:layout_marginRight="12dp"
+                    android:layout_marginLeft="10dp"
+                    android:layout_marginRight="8dp"
                     android:layout_weight="1"
                     android:orientation="vertical">
 
                     <TextView
                         android:id="@+id/tvLoupeTitle"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="middle"
                         android:fontFamily="monospace"
                         android:singleLine="true"
                         android:text="IMG_0001.CR3"
                         android:textColor="@color/ivory_text"
-                        android:textSize="14sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvLoupeSubtitle"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:ellipsize="end"
                         android:fontFamily="monospace"
+                        android:singleLine="true"
                         android:text="1 / 1 · 32.4 MB"
                         android:textColor="@color/warm_sand"
-                        android:textSize="12sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tvLoupeResBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_exif_pill"
-                    android:gravity="center"
-                    android:paddingLeft="12dp"
-                    android:paddingRight="12dp"
-                    android:text="載入中..."
-                    android:textColor="@color/warm_sand"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/btnLoupeZoomReset"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="10dp"
-                    android:background="@drawable/bg_exif_pill"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:paddingLeft="12dp"
-                    android:paddingRight="12dp"
-                    android:text="1.0x"
-                    android:textColor="@color/amber_glow"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnLoupeReject"
@@ -646,8 +631,8 @@
                     android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_btn_secondary"
                     android:gravity="center"
-                    android:paddingLeft="12dp"
-                    android:paddingRight="12dp"
+                    android:paddingLeft="10dp"
+                    android:paddingRight="10dp"
                     android:text="淘汰"
                     android:textColor="@color/terracotta_red"
                     android:textSize="12sp"
@@ -659,15 +644,15 @@
                     android:layout_height="34dp"
                     android:background="@drawable/bg_btn_secondary"
                     android:gravity="center"
-                    android:paddingLeft="14dp"
-                    android:paddingRight="14dp"
+                    android:paddingLeft="11dp"
+                    android:paddingRight="11dp"
                     android:text="選入 LR"
                     android:textColor="@color/ivory_text"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Compact v2.0 Tool Pills -->
+            <!-- Scrollable Tool Strip (res badge + zoom reset + inspection tools) -->
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -679,6 +664,35 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvLoupeResBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_exif_pill"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
+                        android:text="載入中..."
+                        android:textColor="@color/warm_sand"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/btnLoupeZoomReset"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_exif_pill"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
+                        android:text="1.0x"
+                        android:textColor="@color/ivory_text"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/btnLoupeCompare"
@@ -818,34 +832,34 @@
             android:layout_width="220dp"
             android:layout_height="96dp"
             android:layout_gravity="top|end"
-            android:layout_marginTop="104dp"
-            android:layout_marginEnd="16dp"
+            android:layout_marginTop="96dp"
+            android:layout_marginEnd="12dp"
             android:visibility="gone" />
 
         <!-- Prev / Next Arrow Buttons -->
         <TextView
             android:id="@+id/btnLoupePrev"
-            android:layout_width="48dp"
-            android:layout_height="72dp"
+            android:layout_width="38dp"
+            android:layout_height="58dp"
             android:layout_gravity="start|center_vertical"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="8dp"
             android:background="@drawable/bg_exif_pill"
             android:gravity="center"
             android:text="‹"
             android:textColor="@color/ivory_text"
-            android:textSize="30sp" />
+            android:textSize="26sp" />
 
         <TextView
             android:id="@+id/btnLoupeNext"
-            android:layout_width="48dp"
-            android:layout_height="72dp"
+            android:layout_width="38dp"
+            android:layout_height="58dp"
             android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="12dp"
+            android:layout_marginEnd="8dp"
             android:background="@drawable/bg_exif_pill"
             android:gravity="center"
             android:text="›"
             android:textColor="@color/ivory_text"
-            android:textSize="30sp" />
+            android:textSize="26sp" />
 
         <!-- Bottom Loupe HUD -->
         <LinearLayout
@@ -903,104 +917,121 @@
                 android:visibility="gone" />
 
             <LinearLayout
+                android:id="@+id/loupeBottomControls"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:gravity="center"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/btnRate0"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:text="0★"
-                    android:textColor="@color/warm_sand"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnRate1"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:text="1★"
-                    android:textColor="@color/warm_amber"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnRate2"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:text="2★"
-                    android:textColor="@color/warm_amber"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnRate3"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:text="3★"
-                    android:textColor="@color/warm_amber"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnRate4"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:text="4★"
-                    android:textColor="@color/warm_amber"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnRate5"
-                    android:layout_width="44dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="16dp"
-                    android:background="@drawable/bg_chip"
-                    android:gravity="center"
-                    android:text="5★"
-                    android:textColor="@color/warm_amber"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnLoupeExportJpg"
+                <LinearLayout
+                    android:id="@+id/loupeRatingRow"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_btn_secondary"
+                    android:layout_height="wrap_content"
                     android:gravity="center"
-                    android:paddingLeft="14dp"
-                    android:paddingRight="14dp"
-                    android:text="存 JPG"
-                    android:textColor="@color/amber_glow"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/btnLoupeSendLr"
+                    <TextView
+                        android:id="@+id/btnRate0"
+                        android:layout_width="38dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:text="0★"
+                        android:textColor="@color/warm_sand"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnRate1"
+                        android:layout_width="38dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:text="1★"
+                        android:textColor="@color/warm_amber"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnRate2"
+                        android:layout_width="38dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:text="2★"
+                        android:textColor="@color/warm_amber"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnRate3"
+                        android:layout_width="38dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:text="3★"
+                        android:textColor="@color/warm_amber"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnRate4"
+                        android:layout_width="38dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:text="4★"
+                        android:textColor="@color/warm_amber"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/btnRate5"
+                        android:layout_width="38dp"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_chip"
+                        android:gravity="center"
+                        android:text="5★"
+                        android:textColor="@color/warm_amber"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/loupeActionRow"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_btn_primary"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
                     android:gravity="center"
-                    android:paddingLeft="18dp"
-                    android:paddingRight="18dp"
-                    android:text="送到 LR (0)"
-                    android:textColor="@color/vinyl_black"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnLoupeExportJpg"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:gravity="center"
+                        android:paddingLeft="14dp"
+                        android:paddingRight="14dp"
+                        android:text="存 JPG"
+                        android:textColor="@color/ivory_text"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnLoupeSendLr"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_btn_primary"
+                        android:gravity="center"
+                        android:paddingLeft="16dp"
+                        android:paddingRight="16dp"
+                        android:text="送入 LR (0)"
+                        android:textColor="@color/vinyl_black"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
@@ -1023,79 +1054,95 @@
             android:background="@color/scrim_charcoal"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="16dp"
+            android:paddingLeft="12dp"
             android:paddingTop="10dp"
-            android:paddingRight="16dp"
+            android:paddingRight="12dp"
             android:paddingBottom="10dp">
 
             <TextView
                 android:id="@+id/btnCompareClose"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="34dp"
                 android:background="@drawable/bg_btn_secondary"
                 android:gravity="center"
-                android:paddingLeft="14dp"
-                android:paddingRight="14dp"
-                android:text="← 返回大圖"
+                android:paddingLeft="11dp"
+                android:paddingRight="11dp"
+                android:text="← 返回"
+                android:textColor="@color/ivory_text"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.06"
+                android:singleLine="true"
+                android:text="A/B 對比"
                 android:textColor="@color/ivory_text"
                 android:textSize="13sp" />
 
-            <TextView
+            <HorizontalScrollView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
                 android:layout_weight="1"
-                android:fontFamily="sans-serif-medium"
-                android:letterSpacing="0.06"
-                android:text="A/B 並排對比"
-                android:textColor="@color/ivory_text"
-                android:textSize="14sp" />
+                android:scrollbars="none">
 
-            <TextView
-                android:id="@+id/btnCompareSyncToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_chip_active"
-                android:gravity="center"
-                android:paddingLeft="12dp"
-                android:paddingRight="12dp"
-                android:text="同步縮放：開"
-                android:textColor="@color/warm_amber"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="end|center_vertical"
+                    android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/btnCompareZoom"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_btn_secondary"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:paddingLeft="12dp"
-                android:paddingRight="12dp"
-                android:text="2.5x"
-                android:textColor="@color/amber_glow"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/btnCompareSyncToggle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip_active"
+                        android:gravity="center"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
+                        android:text="同步縮放：開"
+                        android:textColor="@color/warm_amber"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/btnCompareResetZoom"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_btn_secondary"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:paddingLeft="12dp"
-                android:paddingRight="12dp"
-                android:text="1.0x"
-                android:textColor="@color/ivory_text"
-                android:textSize="12sp" />
+                    <TextView
+                        android:id="@+id/btnCompareZoom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
+                        android:text="2.5x"
+                        android:textColor="@color/ivory_text"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnCompareResetZoom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
+                        android:text="1.0x"
+                        android:textColor="@color/ivory_text"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+            </HorizontalScrollView>
         </LinearLayout>
 
-        <!-- Dual Pane Split -->
+        <!-- Dual Pane Split (switches vertical on portrait phones, horizontal on tablets) -->
         <LinearLayout
+            android:id="@+id/compareSplitContainer"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
@@ -1103,6 +1150,7 @@
 
             <!-- Pane A -->
             <FrameLayout
+                android:id="@+id/comparePaneA"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1">
@@ -1213,12 +1261,14 @@
             </FrameLayout>
 
             <View
+                android:id="@+id/compareDivider"
                 android:layout_width="2dp"
                 android:layout_height="match_parent"
                 android:background="@color/vinyl_hairline" />
 
             <!-- Pane B -->
             <FrameLayout
+                android:id="@+id/comparePaneB"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1">
