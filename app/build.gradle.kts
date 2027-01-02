@@ -1,6 +1,20 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        FileInputStream(keystorePropertiesFile).use { load(it) }
+    }
+}
+
+fun resolveSigningProp(propKey: String, envKey: String): String? =
+    keystoreProperties.getProperty(propKey)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.cr3bridge.app"
@@ -28,10 +42,13 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file("cr3bridge-debug.jks")
-            storePassword = "android123"
-            keyAlias = "cr3bridge"
-            keyPassword = "android123"
+            val storeFilePath = resolveSigningProp("storeFile", "CR3_KEYSTORE_PATH")
+            if (!storeFilePath.isNullOrBlank()) {
+                storeFile = rootProject.file(storeFilePath)
+                storePassword = resolveSigningProp("storePassword", "CR3_KEYSTORE_PASSWORD")
+                keyAlias = resolveSigningProp("keyAlias", "CR3_KEY_ALIAS")
+                keyPassword = resolveSigningProp("keyPassword", "CR3_KEY_PASSWORD")
+            }
         }
     }
 
@@ -43,7 +60,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
         }
     }
 

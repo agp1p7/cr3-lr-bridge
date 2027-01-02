@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Run standalone host parser & CV unit tests
+        run: |
+          mkdir -p build/host-tests
+          javac -encoding UTF-8 -d build/host-tests \
+            src/com/cr3bridge/app/Cr3Parser.java \
+            src/com/cr3bridge/app/TiffRawParser.java \
+            src/com/cr3bridge/app/SmartCullMetrics.java \
+            test/Cr3ParserTest.java \
+            test/TiffRawParserTest.java \
+            test/SmartCullMetricsTest.java
+          java -cp build/host-tests Cr3ParserTest
+          java -cp build/host-tests TiffRawParserTest
+          java -cp build/host-tests SmartCullMetricsTest
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
